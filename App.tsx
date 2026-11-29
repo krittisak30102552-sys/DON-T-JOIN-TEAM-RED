@@ -192,6 +192,58 @@ function normalizeCode(input: string): string {
   return "RED-" + (body.startsWith("RED") ? body.slice(3) : body).slice(0, 10);
 }
 
+/* Treat room packets as untrusted input. Keep only finite coordinates and the
+ * small set of animation fields consumed by the remote-avatar renderer. */
+function boundedNumber(value: unknown, min: number, max: number): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max
+    ? value
+    : null;
+}
+
+function sanitizeRigState(value: unknown): Record<string, number | boolean | string | null> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const source = value as Record<string, unknown>;
+  const result: Record<string, number | boolean | string | null> = {};
+  const numeric = ["speed", "aim", "pitch", "attack", "hurt", "dead", "reload", "interact", "talk"];
+  const boolean = ["grounded", "crouch", "twoHand", "melee", "holdGun"];
+  for (const key of numeric) {
+    const n = boundedNumber(source[key], -10000, 10000);
+    if (n !== null) result[key] = n;
+  }
+  for (const key of boolean) {
+    if (typeof source[key] === "boolean") result[key] = source[key] as boolean;
+  }
+  if (typeof source.pose === "string") result.pose = source.pose.slice(0, 48);
+  else if (source.pose === null) result.pose = null;
+  return result;
+}
+
+function sanitizePlayerSnapshot(value: unknown): {
+  p: [number, number, number];
+  ry: number;
+  s?: Record<string, number | boolean | string | null>;
+  f?: boolean;
+} | null {
+  if (!value || typeof value !== "object") return null;
+  const source = value as Record<string, unknown>;
+  if (!Array.isArray(source.p) || source.p.length !== 3) return null;
+  const x = boundedNumber(source.p[0], -10000, 10000);
+  const y = boundedNumber(source.p[1], -10000, 10000);
+  const z = boundedNumber(source.p[2], -10000, 10000);
+  const ry = boundedNumber(source.ry, -100000, 100000);
+  if (x === null || y === null || z === null || ry === null) return null;
+  const snapshot: {
+    p: [number, number, number];
+    ry: number;
+    s?: Record<string, number | boolean | string | null>;
+    f?: boolean;
+  } = { p: [x, y, z], ry };
+  const s = sanitizeRigState(source.s);
+  if (s) snapshot.s = s;
+  if (typeof source.f === "boolean") snapshot.f = source.f;
+  return snapshot;
+}
+
 function readStored(key: string, fallback: string): string {
   try {
     return localStorage.getItem(key) || fallback;
@@ -360,7 +412,8 @@ export default function App() {
           }
         }
         if (trRef.current && roomRef.current) {
-          trRef.current.set({ p: d.p, ry: d.ry, s: d.s }).catch(() => {});
+          const snapshot = sanitizePlayerSnapshot({ p: d.p, ry: d.ry, s: d.s, f: d.f });
+          if (snapshot) trRef.current.set(snapshot).catch(() => {});
         }
       } else if (d.t === "mp-ready") {
         setHooksOk(!!d.hooks);
@@ -667,12 +720,14 @@ export default function App() {
       const chosen = charOf(myChar);
       setBusy(true);
       setStatus("กำลังเชื่อมต่อ…");
+      let pendingRoom: any = null;
       try {
         const r = joinRoom(
           { appId: APP_ID, identity: "none", turnConfig: TURN_SERVERS },
           roomCode.toLowerCase()
         );
         roomRef.current = r;
+        pendingRoom = r;
 
         const tr = r.makeUserState<any>("t", null);
         const pf = r.makeUserState<any>("p", {
@@ -764,14 +819,13 @@ export default function App() {
           }
           /* state arrives ~20x/second — only touch React state for a new peer */
           if (!peersRef.current.has(ctx.userId)) upsertPeer(ctx.userId);
+          const snapshot = sanitizePlayerSnapshot(v);
+          if (!snapshot) return;
           postToGame({
             t: "mp-state",
             id: ctx.userId,
             name: peerName(ctx.userId),
-            p: v.p,
-            ry: v.ry,
-            s: v.s,
-            f: v.f,
+            ...snapshot,
           });
         });
 
@@ -862,8 +916,26 @@ export default function App() {
         postToGame({ t: "mp-init" });
         pushLine({ from: "", text: "เข้าห้อง " + roomCode + " แล้ว — ส่งรหัสนี้ให้เพื่อน", sys: true });
       } catch (e: any) {
+        try {
+          if (pendingRoom && typeof pendingRoom.leave === "function") await pendingRoom.leave();
+        } catch (leaveError) {}
+        if (roomRef.current === pendingRoom) roomRef.current = null;
+        trRef.current = null;
+        pfRef.current = null;
+        chatActionRef.current = null;
+        goActionRef.current = null;
+        wcRef.current = null;
+        wtRef.current = null;
+        enRef.current = null;
+        kdRef.current = null;
+        vtRef.current = null;
+        shRef.current = null;
+        skRef.current = null;
+        alRef.current = null;
+        mtRef.current = null;
+        clkRef.current = null;
+        setHooksOk(false);
         setStatus("เข้าห้องไม่สำเร็จ: " + String((e && e.message) || e).slice(0, 80));
-        roomRef.current = null;
       } finally {
         setBusy(false);
       }
