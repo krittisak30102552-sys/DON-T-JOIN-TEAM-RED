@@ -308,6 +308,8 @@ export default function App() {
   const [countdown, setCountdown] = useState(0);
   const [selfId, setSelfId] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [orientationHint, setOrientationHint] = useState("");
   const [profile, setProfile] = useState(() => readProfile());
   const [myChar, setMyChar] = useState(() => readProfile().lastChar);
   const myCharRef = useRef(myChar);
@@ -1068,6 +1070,55 @@ export default function App() {
     }
   }, [room]);
 
+  useEffect(() => {
+    const syncFullscreen = () => setIsFullscreen(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", syncFullscreen);
+    syncFullscreen();
+    return () => document.removeEventListener("fullscreenchange", syncFullscreen);
+  }, []);
+
+  const rotateScreen = useCallback(async () => {
+    if (document.fullscreenElement) {
+      try {
+        window.screen.orientation?.unlock?.();
+        await document.exitFullscreen();
+      } catch (e) {}
+      setOrientationHint("ออกจากโหมดเต็มจอแล้ว");
+      return;
+    }
+
+    let fullscreenReady = false;
+    try {
+      if (document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen();
+        fullscreenReady = true;
+      }
+    } catch (e) {}
+
+    let locked = false;
+    try {
+      const orientation = window.screen.orientation;
+      if (orientation && typeof orientation.lock === "function") {
+        await orientation.lock("landscape");
+        locked = true;
+      }
+    } catch (e) {}
+
+    setOrientationHint(
+      locked
+        ? "ล็อกแนวนอนแล้ว · เต็มจอ"
+        : fullscreenReady
+          ? "เต็มจอแล้ว · หมุนเครื่องเป็นแนวนอน"
+          : "เบราว์เซอร์ไม่รองรับการล็อกจอ · หมุนเครื่องเองเป็นแนวนอน"
+    );
+
+    window.setTimeout(() => {
+      try {
+        frame.current?.contentWindow?.dispatchEvent(new Event("resize"));
+      } catch (e) {}
+    }, 350);
+  }, []);
+
   /* ------------------------------------------------------------- rendering */
 
   const onlineCount = peers.length + (room ? 1 : 0);
@@ -1092,6 +1143,12 @@ export default function App() {
           font:600 13px/1.3 'Kanit',sans-serif;letter-spacing:.04em;
           box-shadow:0 2px 14px rgba(0,0,0,.6);backdrop-filter:blur(3px)}
         .mp-btn:hover{background:rgba(120,20,20,.85);color:#fff}
+        .mp-actions{display:flex;justify-content:flex-end;align-items:center;gap:6px;flex-wrap:wrap}
+        .mp-btn.mp-orient{border-color:rgba(120,190,255,.55);color:#d9edff;background:rgba(5,13,22,.9)}
+        .mp-btn.mp-orient:hover{background:rgba(18,52,78,.95);color:#fff}
+        .mp-orient-hint{max-width:min(330px,calc(100vw - 24px));margin-top:5px;text-align:right;
+          color:#c6d8e8;background:rgba(5,10,16,.78);border:1px solid rgba(120,190,255,.22);
+          border-radius:4px;padding:4px 7px;font:400 10.5px/1.4 'Kanit',sans-serif}
         .mp-panel{pointer-events:auto;width:min(360px,calc(100vw - 24px));margin-bottom:8px;
           background:rgba(10,7,7,.94);border:1px solid rgba(226,59,59,.45);border-radius:6px;
           box-shadow:0 8px 34px rgba(0,0,0,.75);overflow:hidden;
@@ -1641,11 +1698,15 @@ export default function App() {
           </div>
         )}
 
-        <div style={{ display: "flex", justifyContent: "flex-end" }}>
+        <div className="mp-actions">
+          <button className="mp-btn mp-orient" onClick={rotateScreen}>
+            {isFullscreen ? "↙ ออกจากเต็มจอ" : "↻ หมุนจอ + เต็มจอ"}
+          </button>
           <button className="mp-btn" onClick={() => setPanelOpen((v) => !v)}>
             {buttonLabel}
           </button>
         </div>
+        {orientationHint && <div className="mp-orient-hint">{orientationHint}</div>}
       </div>
     </>
   );
