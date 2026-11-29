@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef } from "react";
-// The full original game (Base Gorge map, buildings, systems) — patched build.
-import gameHtml from "./game/game.html?raw";
-// Thai / English translation layer (runs inside the game frame).
-import i18nScript from "./game/i18n.js?raw";
-import i18nDict from "./game/i18n-dict.txt?raw";
+// Load the original game and translation files from the repository root.
+import gameHtml from "./game.html?raw";
+import i18nScript from "./i18n.js?raw";
+import i18nDict from "./i18n-dict.txt?raw";
 
 const FONT_LINK =
   '<link rel="preconnect" href="https://fonts.googleapis.com" />' +
@@ -18,7 +17,6 @@ function buildDoc(): string {
     ";</script><script>" +
     i18nScript +
     "</script>";
-  // function replacer: avoids special "$" patterns in the injected text
   return gameHtml.replace("</head>", () => inject + "</head>");
 }
 
