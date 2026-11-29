@@ -264,6 +264,7 @@ export default function App() {
   const chatActionRef = useRef<any>(null);
   const goActionRef = useRef<any>(null);
   const wcRef = useRef<any>(null);
+  const wtRef = useRef<any>(null);
   const clkRef = useRef<any>(null);
   const clkPending = useRef<Record<string, number>>({});
   const clkOffset = useRef<Record<string, number>>({});
@@ -363,6 +364,14 @@ export default function App() {
         if (roomRef.current && wcRef.current && typeof d.left === "number") {
           try {
             const res = wcRef.current.send({ left: d.left });
+            if (res && typeof res.catch === "function") res.catch(() => {});
+          } catch (e) {}
+        }
+      } else if (d.t === "mp-time") {
+        /* our game is the room clock: ship the whole timeline to every peer */
+        if (roomRef.current && wtRef.current && typeof d.h === "number") {
+          try {
+            const res = wtRef.current.send({ h: d.h, rt: d.rt, cd: d.cd, wv: d.wv, wt: d.wt, ph: d.ph });
             if (res && typeof res.catch === "function") res.catch(() => {});
           } catch (e) {}
         }
@@ -540,6 +549,7 @@ export default function App() {
     chatActionRef.current = null;
     goActionRef.current = null;
     wcRef.current = null;
+    wtRef.current = null;
     clkRef.current = null;
     clkPending.current = {};
     clkOffset.current = {};
@@ -601,6 +611,13 @@ export default function App() {
         const ch = r.makeAction<string>("c");
         const go = r.makeAction<{ mode: string; char: string; at: number }>("go");
         const wc = r.makeAction<{ left: number }>("wc");
+        const wt = r.makeAction<{ h: number; rt: number; cd: number; wv: number; wt: number; ph: string }>("wt");
+        wtRef.current = wt;
+        wt.onMessage((msg: any) => {
+          if (msg && typeof msg.h === "number" && typeof msg.rt === "number") {
+            postToGame({ t: "mp-timeset", h: msg.h, rt: msg.rt, cd: msg.cd, wv: msg.wv, wt: msg.wt, ph: msg.ph });
+          }
+        });
         const clk = r.makeAction<{ t0: number; t1?: number }>("clk");
         trRef.current = tr;
         pfRef.current = pf;
@@ -641,6 +658,7 @@ export default function App() {
             p: v.p,
             ry: v.ry,
             s: v.s,
+            f: v.f,
           });
         });
 

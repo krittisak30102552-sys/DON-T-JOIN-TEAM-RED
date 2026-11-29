@@ -700,6 +700,116 @@ ok(
   banner.style.visibility === "" && clockEl.style.display === "none"
 );
 
+/* --------------- the whole room lives on the host's timeline */
+class MockSpot {
+  constructor(color, intensity, distance, angle, penumbra, decay) {
+    this.isSpotLight = true;
+    this.color = color;
+    this.intensity = intensity;
+    this.distance = distance;
+    this.position = { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
+    this.target = { position: { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } } };
+  }
+}
+sandbox.__THREE__ = { SpotLight: MockSpot };
+
+const gameMock = {
+  enemies: [],
+  hours: 16.5,
+  runTime: 0,
+  phase: "prep",
+  countdown: 120,
+  wave: 0,
+  waveT: 0,
+  paused: false,
+  panel: false,
+  flashOn: false,
+};
+const allyProto = {
+  update(g) {
+    this._game = g;
+  },
+};
+const fakeAlly2 = Object.assign(Object.create(allyProto), {
+  actor: { root: element("group") },
+  home: {},
+  charId: "mundy",
+  speakT: 0,
+  fireCd: 0,
+  revealT: 1,
+  goal: 1,
+  wait: 0,
+  removed: false,
+});
+squad.push(fakeAlly2);
+gameFrame(); /* watchGame wraps the squad prototype on this frame */
+fakeAlly2.update(gameMock, 0.016); /* the engine hands itself to every ally tick */
+ok("catches the live game instance through the squad", sandbox.__game === gameMock);
+
+send({ t: "mp-clockrole", host: true });
+posted.length = 0;
+nowMs += 1100;
+gameFrame();
+const timeMsg = posted.find((m) => m.t === "mp-time");
+ok(
+  "the host ships its whole timeline once a second",
+  !!timeMsg && timeMsg.h === 16.5 && timeMsg.cd === 120 && timeMsg.ph === "prep"
+);
+
+send({ t: "mp-clockrole", host: false });
+send({ t: "mp-timeset", h: 20, rt: 500, cd: 90, wv: 2, wt: 7, ph: "prep" });
+nowMs += 600;
+gameFrame();
+ok(
+  "guests live on the host's clock, not their own",
+  Math.abs(gameMock.hours - (20 + 0.616 / 60)) < 1e-9 && gameMock.wave === 2 && gameMock.phase === "prep",
+  `hours=${gameMock.hours}`
+);
+ok(
+  "guests share the host's wave countdown and spawn schedule",
+  Math.abs(gameMock.countdown - (90 - 0.616)) < 1e-9 &&
+    Math.abs(gameMock.waveT - (7 + 0.616)) < 1e-9 &&
+    Math.abs(gameMock.runTime - (500 + 0.616)) < 1e-9
+);
+nowMs += 2000;
+gameFrame(); /* nobody runs the sim here: exactly what a pause looks like */
+ok(
+  "the night keeps running while the game is paused",
+  Math.abs(gameMock.countdown - (90 - 2.632)) < 1e-9 &&
+    Math.abs(gameMock.hours - (20 + 2.632 / 60)) < 1e-9
+);
+
+send({ t: "mp-clockrole", host: true });
+gameMock.paused = true;
+gameFrame(); /* host snapshots its own game before the pause test */
+const cdBefore = gameMock.countdown;
+nowMs += 1500;
+gameFrame();
+ok(
+  "even the host's own pause no longer freezes the room",
+  gameMock.countdown < cdBefore - 1.4 && gameMock.countdown > cdBefore - 1.7,
+  `cd ${cdBefore} -> ${gameMock.countdown}`
+);
+gameMock.paused = false;
+
+/* ----------------------------- friends carry their torch */
+send({ t: "mp-state", id: "peer-9", p: [30, 2, 30], ry: 0, s: { ...playerState }, f: 1 });
+gameFrame();
+const torch = scene.children.find((c) => c.isSpotLight);
+ok("a friend's flashlight becomes a real light in your night", !!torch && torch.intensity === 90);
+ok(
+  "the torch rides at head height and points where they look",
+  !!torch && torch.position.y === 3.5 && torch.target.position.x === 30
+);
+send({ t: "mp-state", id: "peer-9", p: [30, 2, 30], ry: 0, s: { ...playerState }, f: 0 });
+gameFrame();
+ok("switching the torch off darkens it again", !!torch && torch.intensity === 0);
+send({ t: "mp-state", id: "peer-9", p: [30, 2, 30], ry: 0, s: { ...playerState }, f: 1 });
+gameFrame();
+send({ t: "mp-leave", id: "peer-9" });
+gameFrame();
+ok("the torch leaves with its owner", !scene.children.some((c) => c.isSpotLight));
+
 /* disable */
 send({ t: "mp-disable" });
 posted.length = 0;
