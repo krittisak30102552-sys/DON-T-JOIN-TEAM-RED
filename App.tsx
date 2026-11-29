@@ -248,6 +248,7 @@ export default function App() {
   const [panelOpen, setPanelOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [hooksOk, setHooksOk] = useState(false);
+  const [camOk, setCamOk] = useState(true);
   const [screen, setScreen] = useState("loading");
   const [ready, setReady] = useState(false);
   const [mode, setMode] = useState("story");
@@ -350,8 +351,10 @@ export default function App() {
       } else if (d.t === "mp-ready") {
         setHooksOk(!!d.hooks);
         if (d.screen) setScreen(d.screen);
+        if (typeof d.camOk === "boolean") setCamOk(d.camOk);
       } else if (d.t === "mp-screen") {
         setScreen(d.screen);
+        if (typeof d.camOk === "boolean") setCamOk(d.camOk);
         if (d.screen === "playing") setCountdown(0);
       } else if (d.t === "mp-click-result") {
         if (d.screen) setScreen(d.screen);
@@ -431,7 +434,7 @@ export default function App() {
   );
 
   const runStart = useCallback(
-    async (modeId: string, charId: string) => {
+    async (modeId: string, charId: string, at = 0) => {
       const m = MODES.find((x) => x.id === modeId) || MODES[0];
       const c = charOf(charId);
       setBusy(true);
@@ -469,6 +472,14 @@ export default function App() {
       r = await clickMenu(c.labels, "char-" + c.id, 2000);
       if (!r.ok) pushLine({ from: "", text: "เลือกตัวละครในเกมไม่เจอ — จะใช้ตัวที่เกมเลือกไว้", sys: true });
 
+      /* hold the last click until the room's shared start moment, so every
+       * machine begins the run (and therefore the wave clock) together */
+      const holdMs = at ? at - 250 - Date.now() : 0;
+      if (holdMs > 0) {
+        setHint("รอจังหวะเริ่มพร้อมกันทั้งห้อง…");
+        await new Promise((res) => setTimeout(res, holdMs));
+      }
+
       setHint("กำลังเข้าเกม…");
       r = await clickMenu(CLICK.selectCharacter, "start", 3000);
       if (!r.ok) return fail("หาปุ่ม “เลือกตัวละคร” ไม่เจอ — กด SELECT CHARACTER เอง");
@@ -485,17 +496,17 @@ export default function App() {
   /* ------------------------------------------------------- ready / launch */
 
   const beginCountdown = useCallback(
-    (modeId: string, charId: string) => {
-      let n = 3;
-      setCountdown(n);
-      const iv = setInterval(() => {
-        n -= 1;
-        setCountdown(n);
-        if (n <= 0) {
-          clearInterval(iv);
-          runStart(modeId, charId);
+    (modeId: string, charId: string, at: number) => {
+      const tick = () => {
+        const left = Math.max(0, Math.ceil((at - Date.now()) / 1000));
+        setCountdown(left);
+        if (left <= 0) {
+          runStart(modeId, charId, at);
+          return;
         }
-      }, 800);
+        setTimeout(tick, 200);
+      };
+      tick();
     },
     [runStart]
   );
@@ -606,8 +617,9 @@ export default function App() {
         go.onMessage((data: any, ctx: any) => {
           const modeId = (data && data.mode) || "story";
           const charId = (data && data.char) || "dell";
+          const at = typeof data.at === "number" ? data.at : Date.now() + 4000;
           pushLine({ from: "", text: peerName(ctx.userId) + " สั่งเริ่มเกม", sys: true });
-          beginCountdown(modeId, charId);
+          beginCountdown(modeId, charId, at);
         });
 
         r.onUserJoin(({ userId }: any) => {
@@ -709,13 +721,16 @@ export default function App() {
       setHint("รอ " + notReady.map((p) => p.name).join(", ") + " กดพร้อมก่อน");
       return;
     }
+    /* one shared start moment for the whole room: the wave clock, the night
+     * clock and every spawn timer then run on map time, not per-player time */
+    const at = Date.now() + 7000;
     if (goActionRef.current) {
       try {
-        const res = goActionRef.current.send({ mode, char: myChar });
+        const res = goActionRef.current.send({ mode, char: myChar, at });
         if (res && typeof res.catch === "function") res.catch(() => {});
       } catch (e) {}
     }
-    beginCountdown(mode, myChar);
+    beginCountdown(mode, myChar, at);
   }, [beginCountdown, busy, iAmHost, mode, myChar, peers]);
 
   const sendChat = useCallback(() => {
@@ -810,6 +825,10 @@ export default function App() {
         .lb-root{position:fixed;inset:0;z-index:2147482000;pointer-events:none;
           background:linear-gradient(90deg,rgba(6,3,3,.94) 0%,rgba(6,3,3,.72) 22%,
             rgba(6,3,3,.06) 45%,rgba(6,3,3,.06) 55%,rgba(6,3,3,.72) 78%,rgba(6,3,3,.94) 100%)}
+        .lb-root.lb-flat{background:
+          radial-gradient(120% 90% at 50% 0%,#2a1212 0%,#160b0b 55%,#0a0505 100%)}
+        .lb-root.lb-flat::before{content:"";position:absolute;inset:0;opacity:.5;
+          background:repeating-linear-gradient(115deg,rgba(255,255,255,.028) 0 2px,transparent 2px 9px)}
         .lb-root::after{content:"";position:absolute;left:0;right:0;bottom:0;height:34%;
           background:linear-gradient(0deg,rgba(6,3,3,.9),transparent);pointer-events:none}
         .lb-top{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:10px;
@@ -914,7 +933,7 @@ export default function App() {
 
       {/* ------------------------------------------------------- lobby screen */}
       {showLobby && (
-        <div className="lb-root">
+        <div className={"lb-root" + (camOk ? "" : " lb-flat")}>
           <div className="lb-top">
             <span className="lb-title">🏕 ล็อบบี้</span>
             <span className="lb-code">{room}</span>
@@ -1074,8 +1093,8 @@ export default function App() {
 
             {hint && <div className="mp-hint">💬 {hint}</div>}
             <div className="mp-lb" style={{ lineHeight: 1.6 }}>
-              ตัวละครของคุณและของเพื่อนยืนอยู่ในฉากข้างหลังนั่นเลย · เข้าเกมแล้วกด <b style={{ color: "#ffd9d9" }}>L</b>{" "}
-              เพื่อปล่อยเมาส์มาคุยได้โดยไม่หยุดเวลา
+              ทุกคนเข้าด่านพร้อมกันตามนาฬิกาเดียวกัน → เวลากลางคืน/นับถอยหลังคลื่นตรงกันทั้งห้อง ·
+              ในเกมกด <b style={{ color: "#ffd9d9" }}>L</b> เพื่อปล่อยเมาส์มาคุยได้โดยไม่หยุดเวลา
             </div>
           </div>
 

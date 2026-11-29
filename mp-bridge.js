@@ -38,6 +38,11 @@
   var overlay = null;
   var styleEl = null;
   var previewRec = null; /* your own avatar, standing in the lobby */
+  var alliesArr = null; /* the game's own AI squad, captured so co-op can hide it */
+  var pushWatch = false;
+  var pushOrig = null;
+  var fxPool = []; /* muzzle flashes / tracers for friends' shots */
+  var fxCtors = null;
   var menuUiHidden = false;
   var menuUiWant = false; /* what the parent asked for, even before it was possible */
   var menuUiEl = null; /* the menu chrome we hid, so we can bring it back */
@@ -198,7 +203,7 @@
       screen = next;
       /* the run started: put the game's own menus back and let it drive input */
       if (wasLobby && !isLobby()) menuUiWant = false;
-      post({ t: "mp-screen", screen: screen });
+      post({ t: "mp-screen", screen: screen, camOk: camOk() });
     }
     /* the parent may have asked for the chrome to be hidden before the menus
      * existed (joining a room during the loading screen) — keep trying */
@@ -285,6 +290,182 @@
     try {
       if (canvas.requestPointerLock) canvas.requestPointerLock();
     } catch (e) {}
+  }
+
+  /* ------------------------------------------------ the game's own AI squad */
+
+  /* The single-player game fills your squad with AI members that wear exactly
+   * the same bodies as playable characters. In co-op those read as duplicate
+   * players/NPCs (every peer sees their own private copy), so while a room is
+   * open we park them: invisible, silent, not shooting, not walking. The engine
+   * instance is unreachable, but the squad list is a plain array the engine
+   * pushes into — a short-lived Array.prototype.push watch hands it to us. */
+  function installPushWatch() {
+    if (pushWatch || alliesArr) return;
+    pushWatch = true;
+    var orig = (pushOrig = Array.prototype.push);
+    Array.prototype.push = function (a) {
+      try {
+        if (!alliesArr && arguments.length === 1 && a && a.actor && a.home && a.charId && a.speakT !== undefined) {
+          alliesArr = this;
+        }
+      } catch (e) {}
+      var r = orig.apply(this, arguments);
+      if (alliesArr) {
+        Array.prototype.push = orig; /* job done: give the hot path back */
+        pushWatch = false;
+      }
+      return r;
+    };
+  }
+
+  function stopPushWatch() {
+    if (pushWatch && pushOrig) Array.prototype.push = pushOrig;
+    pushWatch = false;
+    pushOrig = null;
+  }
+
+  function releaseAllies() {
+    if (!alliesArr) return;
+    try {
+      for (var i = 0; i < alliesArr.length; i++) {
+        var a = alliesArr[i];
+        if (a && a.actor && a.actor.root) a.actor.root.visible = true;
+      }
+    } catch (e) {}
+  }
+
+  function parkAllies() {
+    if (!alliesArr) return;
+    try {
+      for (var i = 0; i < alliesArr.length; i++) {
+        var a = alliesArr[i];
+        if (!a || a.removed) continue;
+        if (a.actor && a.actor.root) a.actor.root.visible = false;
+        a.fireCd = 1e9; /* no shooting … */
+        a.speakT = 1e9; /* … no radio chatter … */
+        a.revealT = 1e9; /* … no impostor reveal … */
+        a.goal = null;
+        a.wait = 5; /* … and no wandering */
+      }
+    } catch (e) {}
+  }
+
+  /* ---------------------------------------------------- friends' gunshots */
+
+  /* Remote players' shots are invisible by default: we get their animation
+   * state but no tracers or muzzle flash. Draw a short flash + tracer from
+   * their muzzle along their facing so a firefight reads as a firefight. */
+  function ensureFxCtors() {
+    if (fxCtors || !scene) return fxCtors;
+    var meshCtor = null;
+    var mat = null;
+    try {
+      scene.traverse(function (o) {
+        if (meshCtor) return;
+        if (o.isMesh && o.constructor && o.material && o.material.clone) {
+          meshCtor = o.constructor;
+          mat = o.material;
+        }
+      });
+    } catch (e) {}
+    if (!meshCtor || !mat || !CS || !CS.Mesher || !CS.box || !CS.bake) return null;
+    fxCtors = { meshCtor: meshCtor, protoMat: mat };
+    return fxCtors;
+  }
+
+  function fxMaterial(color) {
+    var c = ensureFxCtors();
+    if (!c) return null;
+    try {
+      var m = c.protoMat.clone();
+      if (m.color && m.color.setHex) m.color.setHex(color);
+      if (m.emissive && m.emissive.setHex) m.emissive.setHex(color);
+      m.transparent = true;
+      m.opacity = 0.9;
+      if ("depthWrite" in m) m.depthWrite = false;
+      return m;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function fxBox(w, h, d, color) {
+    var c = ensureFxCtors();
+    if (!c) return null;
+    try {
+      var mesher = new CS.Mesher();
+      CS.box(mesher, w, h, d, { bevel: 0 });
+      var geo = CS.bake(mesher);
+      return new c.meshCtor(geo, fxMaterial(color));
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function spawnShot(rec) {
+    if (!scene || !rec || !rec.rig || !rec.rig.root || fxPool.length > 24) return;
+    var root = rec.rig.root;
+    var yaw = root.rotation && typeof root.rotation.y === "number" ? root.rotation.y : 0;
+    var pitch = rec.st && typeof rec.st.pitch === "number" ? rec.st.pitch : 0;
+    var sy = Math.sin(yaw);
+    var cy = Math.cos(yaw);
+    var dy = Math.max(-0.9, Math.min(0.9, -pitch));
+    var cl = Math.sqrt(Math.max(0, 1 - dy * dy));
+    var dx = sy * cl;
+    var dz = cy * cl;
+    var mx = root.position.x + sy * 0.45;
+    var my = root.position.y + 1.35;
+    var mz = root.position.z + cy * 0.45;
+
+    var flash = fxBox(0.09, 0.09, 0.09, 0xffc46b);
+    if (flash) {
+      try {
+        flash.position.set(mx + dx * 0.25, my + dy * 0.25, mz + dz * 0.25);
+        scene.add(flash);
+        fxPool.push({ mesh: flash, born: clock, life: 0.07 });
+      } catch (e) {}
+    }
+    var len = 26;
+    var tr = fxBox(0.016, 0.016, len, 0xffe9a8);
+    if (tr) {
+      try {
+        tr.position.set(mx + dx * len * 0.5, my + dy * len * 0.5, mz + dz * len * 0.5);
+        tr.rotation.y = yaw;
+        tr.rotation.x = Math.asin(dy);
+        scene.add(tr);
+        fxPool.push({ mesh: tr, born: clock, life: 0.09 });
+      } catch (e) {}
+    }
+  }
+
+  function updateFx() {
+    if (!fxPool.length) return;
+    for (var i = fxPool.length - 1; i >= 0; i--) {
+      var f = fxPool[i];
+      var age = clock - f.born;
+      if (age > f.life) {
+        try {
+          if (f.mesh.parent) f.mesh.parent.remove(f.mesh);
+          if (f.mesh.geometry && f.mesh.geometry.dispose) f.mesh.geometry.dispose();
+          if (f.mesh.material && f.mesh.material.dispose) f.mesh.material.dispose();
+        } catch (e) {}
+        fxPool.splice(i, 1);
+      } else if (f.mesh.material) {
+        try {
+          f.mesh.material.opacity = 0.9 * (1 - age / f.life);
+        } catch (e) {}
+      }
+    }
+  }
+
+  function clearFx() {
+    for (var i = 0; i < fxPool.length; i++) {
+      try {
+        if (fxPool[i].mesh.parent) fxPool[i].mesh.parent.remove(fxPool[i].mesh);
+      } catch (e) {}
+    }
+    fxPool.length = 0;
   }
 
   /* Click a menu button by its visible label. Labels are matched against both
@@ -577,7 +758,7 @@
       ax = selfRig.root.position.x;
       ay = selfRig.root.position.y;
       az = selfRig.root.position.z;
-    } else if (cam && cam.position) {
+    } else if (cam && cam.position && isFinite(cam.position.x)) {
       var f = camForward();
       ax = cam.position.x + f.x * 3;
       az = cam.position.z + f.z * 3;
@@ -585,7 +766,7 @@
     } else {
       return null;
     }
-    if (cam && cam.position) {
+    if (cam && cam.position && isFinite(cam.position.x)) {
       var tx = cam.position.x - ax;
       var tz = cam.position.z - az;
       var tl = Math.sqrt(tx * tx + tz * tz);
@@ -623,8 +804,12 @@
     return { x: fx / len, z: fz / len };
   }
 
+  function camOk() {
+    return !!(cam && cam.position && isFinite(cam.position.x) && isFinite(cam.position.y));
+  }
+
   function faceCamera(root) {
-    if (!cam || !cam.position || !root || !root.position) return;
+    if (!camOk() || !root || !root.position) return;
     try {
       root.rotation.y = Math.atan2(cam.position.x - root.position.x, cam.position.z - root.position.z);
     } catch (e) {}
@@ -802,6 +987,15 @@
         rig.root.rotation.y += clampAngle(rec.tRy - rig.root.rotation.y) * kr;
         st = {};
         if (rec.st) for (var k in rec.st) st[k] = rec.st[k];
+        /* a fresh attack timer means a shot left their barrel */
+        var atk = rec.st && typeof rec.st.attack === "number" ? rec.st.attack : -1;
+        if (atk >= 0 && (rec.lastAtk === undefined || rec.lastAtk < 0 || atk < rec.lastAtk)) {
+          if (clock - (rec.lastShot || -9) > 0.06) {
+            rec.lastShot = clock;
+            spawnShot(rec);
+          }
+        }
+        rec.lastAtk = atk;
         /* Packets arrive unevenly, so the reported speed and the speed the
          * avatar is actually gliding at disagree — that mismatch is what makes
          * remote characters look like they are moonwalking. Drive the gait from
@@ -873,6 +1067,11 @@
           if (self) sendSelf(nowMs, self);
           checkScreen(nowMs);
           updateRemotes(dt, nowMs);
+          if (coOp && screen === "playing") {
+            if (!alliesArr && !pushWatch) installPushWatch();
+            parkAllies();
+          }
+          updateFx();
         }
       }
     } catch (e) {
@@ -894,13 +1093,21 @@
           enabled = true;
           refreshHooks();
           screen = detectScreen();
-          post({ t: "mp-ready", hooks: !!(CS && cam && scene), screen: screen });
+          post({
+            t: "mp-ready",
+            hooks: !!(CS && cam && scene),
+            screen: screen,
+            camOk: camOk()
+          });
           break;
         case "mp-disable":
           enabled = false;
           coOp = false;
           clearRemotes();
           dropPreview();
+          stopPushWatch();
+          releaseAllies();
+          clearFx();
           menuUiWant = false;
           setMenuUi(false);
           scores.clear();
@@ -908,6 +1115,11 @@
           break;
         case "mp-coop":
           coOp = !!d.on;
+          if (!coOp) {
+            stopPushWatch();
+            releaseAllies();
+            clearFx();
+          }
           break;
         case "mp-lobby":
           menuUiWant = !!d.hide;
@@ -967,7 +1179,7 @@
           });
           break;
         case "mp-screen":
-          post({ t: "mp-screen", screen: detectScreen() });
+          post({ t: "mp-screen", screen: detectScreen(), camOk: camOk() });
           break;
         case "mp-leave":
           removeRemote(d.id);

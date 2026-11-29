@@ -117,7 +117,46 @@ class Rig {
   }
 }
 
-const CS = { Rig, makeHero: (id, opts, color) => new Rig(id, color) };
+class FxMesh {
+  constructor(geometry, material) {
+    this.isMesh = true;
+    this.geometry = geometry;
+    this.material = material;
+    this.position = vec();
+    this.rotation = { x: 0, y: 0 };
+  }
+}
+const protoMat = {
+  transparent: false,
+  opacity: 1,
+  depthWrite: true,
+  color: { setHex() {} },
+  emissive: { setHex() {} },
+  clone() {
+    return { ...this, color: { setHex() {} }, emissive: { setHex() {} } };
+  },
+  dispose() {},
+};
+const worldMesh = new FxMesh({ dispose() {} }, protoMat);
+scene.add(worldMesh);
+scene.traverse = (fn) => {
+  fn(scene);
+  scene.children.slice().forEach((c) => fn(c));
+};
+
+const CS = {
+  Rig,
+  makeHero: (id, opts, color) => new Rig(id, color),
+  Mesher: class {
+    constructor() {
+      this.calls = 0;
+    }
+  },
+  box: (m) => {
+    m.calls++;
+  },
+  bake: (m) => ({ dispose() {}, calls: m.calls }),
+};
 
 /* ---------- DOM / window mocks ---------- */
 const posted = [];
@@ -563,6 +602,69 @@ looked = 0;
 listeners.pointerlockchange.forEach((fn) => fn(lockEv));
 docListeners.mousemove.forEach((l) => l.fn({ stopPropagation: () => looked++ }));
 ok("solo play still pauses when the mouse is released", stopped === 0 && looked === 0);
+
+/* ------------------------- friends' shots must be visible */
+send({ t: "mp-state", id: "peer-3", p: [20, 2, 20], ry: 0, s: { ...playerState, attack: 0.05 } });
+gameFrame();
+const fxMeshes = scene.children.filter((c) => c.isMesh && c !== worldMesh);
+ok("draws a muzzle flash and a tracer when a friend shoots", fxMeshes.length >= 2, `${fxMeshes.length} fx meshes`);
+for (let i = 0; i < 14; i++) gameFrame();
+ok(
+  "the flash and tracer fade out and get cleaned up",
+  scene.children.filter((c) => c.isMesh && c !== worldMesh).length === 0
+);
+
+/* ------------------- the game's AI squad must not pose as players */
+const hostPush = Array.prototype.push;
+send({ t: "mp-coop", on: true });
+delete nodes[".mm-list"];
+for (let i = 0; i < 20; i++) gameFrame();
+const fakeAlly = {
+  actor: { root: element("group") },
+  home: {},
+  charId: "ludwig",
+  speakT: 0,
+  fireCd: 0,
+  revealT: 1,
+  goal: 1,
+  wait: 0,
+  removed: false,
+};
+scene.add(fakeAlly.actor.root);
+const squad = [];
+squad.push(fakeAlly); /* the bridge's temporary push-watch catches this */
+gameFrame();
+ok("parks the AI squad so they cannot read as duplicate players", fakeAlly.actor.root.visible === false);
+ok(
+  "silences and disarms the parked squad",
+  fakeAlly.fireCd === 1e9 && fakeAlly.speakT === 1e9 && fakeAlly.revealT === 1e9 && fakeAlly.goal === null
+);
+ok("hands Array.prototype.push straight back after capturing", Array.prototype.push === hostPush);
+send({ t: "mp-coop", on: false });
+gameFrame();
+ok("brings the squad back when the room closes", fakeAlly.actor.root.visible === true);
+
+/* -------------------- a broken (NaN) menu camera must not break the lobby */
+send({ t: "mp-coop", on: true });
+cam.position.set(NaN, NaN, NaN);
+posted.length = 0;
+send({ t: "mp-screen" });
+ok(
+  "reports that the menu camera is unusable",
+  posted.some((m) => m.t === "mp-screen" && m.camOk === false)
+);
+nodes[".mm-list"] = element("div");
+send({ t: "mp-preview", name: "นาฬ", char: { id: "spy", color: 2, weapon: "pistol" } });
+for (let i = 0; i < 25; i++) gameFrame();
+const spyCall = updated.filter((u) => u.rig.kind === "spy").pop();
+ok("keeps lobby avatars at sane positions with a broken camera", !!spyCall && isFinite(spyCall.rig.root.position.x));
+ok(
+  "keeps the lobby line finite for friends too",
+  isFinite(lobbyRig.root.position.x) && isFinite(lobbyRig.root.position.y)
+);
+cam.position.set(10, 3, 10);
+delete nodes[".mm-list"];
+for (let i = 0; i < 20; i++) gameFrame();
 
 /* disable */
 send({ t: "mp-disable" });
