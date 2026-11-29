@@ -183,6 +183,7 @@ const playerState = {
   dead: -1,
   reload: -1,
   interact: -1,
+  talk: 0.4,
   pose: null,
 };
 
@@ -243,6 +244,10 @@ ok(
 );
 ok("throttles to ~15 Hz", selfMsgs.length <= 5, `${selfMsgs.length} sends over 12 frames`);
 ok("sanitises payload to plain numbers", JSON.stringify(selfMsgs[0]).includes("NaN") === false);
+ok(
+  "forwards every field of the game's own rig state",
+  selfMsgs[0] && selfMsgs[0].s.talk === 0.4 && "pose" in selfMsgs[0].s && "interact" in selfMsgs[0].s
+);
 
 /* remote player joins */
 send({
@@ -275,6 +280,31 @@ ok(
   `x=${settled.x}`
 );
 ok("interpolates facing", Math.abs(remoteRig.root.rotation.y - 1.2) < 0.01, `ry=${remoteRig.root.rotation.y}`);
+
+/* the gait must follow the movement we actually render, not the reported speed,
+ * otherwise remote characters skate across the ground */
+const remoteCalls = () => updated.filter((u) => u.rig === remoteRig);
+ok(
+  "gait stops when the avatar stops (no moonwalking)",
+  remoteCalls().pop().st.speed < 0.2,
+  `speed=${remoteCalls().pop().st.speed} while the sender reported 5`
+);
+send({ t: "mp-state", id: "peer-1", p: [23, 2, 22], ry: 0.4, s: playerState });
+gameFrame();
+ok("gait runs when the avatar moves", remoteCalls().pop().st.speed > 1, `speed=${remoteCalls().pop().st.speed}`);
+send({ t: "mp-state", id: "peer-1", p: [20, 2, 20], ry: 1.2, s: playerState });
+for (let i = 0; i < 40; i++) gameFrame();
+
+/* a huge correction must snap, not sprint across the map */
+send({ t: "mp-state", id: "peer-1", p: [90, 2, 90], ry: 0, s: playerState });
+gameFrame();
+ok(
+  "teleports instead of rubber-banding on a big correction",
+  Math.abs(remoteRig.root.position.x - 90) < 0.001 && remoteCalls().pop().st.speed === 0,
+  `x=${remoteRig.root.position.x} speed=${remoteCalls().pop().st.speed}`
+);
+send({ t: "mp-state", id: "peer-1", p: [20, 2, 20], ry: 1.2, s: playerState });
+for (let i = 0; i < 40; i++) gameFrame();
 
 /* name tag overlay */
 const overlay = documentMock.body.children.find((c) => c.className === "mp-overlay");

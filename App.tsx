@@ -6,6 +6,7 @@ import gameHtml from "./game.html?raw";
 import i18nScript from "./i18n.js?raw";
 import i18nDict from "./i18n-dict.txt?raw";
 import mpBridge from "./mp-bridge.js?raw";
+import tweaks from "./tweaks.js?raw";
 
 /* Globally unique room namespace for this game. Rooms are discovered through
  * public decentralised relays (no server to host, no accounts, no keys). */
@@ -42,6 +43,8 @@ function buildDoc(): string {
     i18nScript +
     "</script><script>" +
     mpBridge +
+    "</script><script>" +
+    tweaks +
     "</script>";
   return gameHtml.replace("</head>", () => inject + "</head>");
 }

@@ -14,12 +14,13 @@
 (function () {
   "use strict";
 
-  var SEND_HZ = 15; /* self-state updates per second */
+  var SEND_HZ = 20; /* self-state updates per second */
   var POS_SMOOTH = 14; /* remote position smoothing (per second) */
   var YAW_SMOOTH = 12; /* remote facing smoothing (per second) */
   var MAX_REMOTE = 8;
   var TAG_RISE = 2.05; /* metres above a rig's origin for its name tag */
   var STALE_MS = 12000; /* drop remotes that stopped sending */
+  var SNAP_METRES = 6; /* beyond this gap a correction is a teleport, not a move */
 
   var enabled = false;
   var wrapped = false;
@@ -159,6 +160,7 @@
         dead: num(st.dead, -1),
         reload: num(st.reload, -1),
         interact: num(st.interact, -1),
+        talk: num(st.talk),
         pose: typeof st.pose === "string" ? st.pose : null
       }
     };
@@ -314,15 +316,32 @@
 
       if (rec.tx) {
         var p = rig.root.position;
-        p.x += (rec.tx[0] - p.x) * kp;
-        p.y += (rec.tx[1] - p.y) * kp;
-        p.z += (rec.tx[2] - p.z) * kp;
+        var ox = p.x, oy = p.y, oz = p.z;
+        var dx = rec.tx[0] - ox, dy = rec.tx[1] - oy, dz = rec.tx[2] - oz;
+        var gap = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (gap > SNAP_METRES) {
+          /* a big correction means a teleport or a re-sync, not a run: snap
+           * instead of sprinting across the map */
+          p.set(rec.tx[0], rec.tx[1], rec.tx[2]);
+          rec.glide = 0;
+        } else {
+          p.x += dx * kp;
+          p.y += dy * kp;
+          p.z += dz * kp;
+          var moved = Math.sqrt((p.x - ox) * (p.x - ox) + (p.y - oy) * (p.y - oy) + (p.z - oz) * (p.z - oz));
+          rec.glide = dt > 0 ? Math.min(9, moved / dt) : 0;
+        }
         rig.root.rotation.y += clampAngle(rec.tRy - rig.root.rotation.y) * kr;
       }
 
       var st = {};
       if (rec.st) for (var k in rec.st) st[k] = rec.st[k];
       st.t = clock;
+      /* Packets arrive unevenly, so the reported speed and the speed the avatar
+       * is actually gliding at disagree — that mismatch is what makes remote
+       * characters look like they are moonwalking. Drive the gait from the
+       * measured movement instead. */
+      if (typeof rec.glide === "number") st.speed = Math.round(rec.glide * 100) / 100;
       try {
         rig.update(dt, st);
       } catch (e) {}
