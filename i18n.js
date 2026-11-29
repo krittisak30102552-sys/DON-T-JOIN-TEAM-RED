@@ -173,23 +173,35 @@
       }
     }
   }
+  /* Subtrees marked with data-i18n-skip hold user-generated text (player names,
+   * chat, the online co-op overlay) that must never be machine translated. */
+  function skipped(node) {
+    try {
+      var el = node.nodeType === 1 ? node : node.parentNode;
+      return !!(el && el.closest && el.closest("[data-i18n-skip]"));
+    } catch (e) {
+      return false;
+    }
+  }
+
   function walk(root) {
     if (!root) return;
     if (root.nodeType === 3) {
-      doText(root);
+      if (!skipped(root)) doText(root);
       return;
     }
     if (root.nodeType !== 1) return;
     var tag = root.tagName;
     if (tag === "SCRIPT" || tag === "STYLE" || tag === "CANVAS") return;
+    if (skipped(root)) return;
     doAttrs(root);
     var tw = document.createTreeWalker(root, 5 /* TEXT | ELEMENT */);
     var n = tw.nextNode();
     while (n) {
       if (n.nodeType === 3) {
         var pt = n.parentNode && n.parentNode.tagName;
-        if (pt !== "SCRIPT" && pt !== "STYLE") doText(n);
-      } else doAttrs(n);
+        if (pt !== "SCRIPT" && pt !== "STYLE" && !skipped(n)) doText(n);
+      } else if (!skipped(n)) doAttrs(n);
       n = tw.nextNode();
     }
   }
