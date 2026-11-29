@@ -63,6 +63,11 @@
   var lastTidy = 0;
   var shotBudget = 4; /* tracers posted per frame, so a shotgun never floods */
   var seqSnap = new Map(); /* seq -> [kind, last position] for kill matching */
+  var skipGrace = 0; /* let the game's own wave-end flow finish after a skip */
+  var lastNpcPost = 0;
+  var lastMountPost = 0;
+  var lastLabel = 0;
+  var slotLabels = [];
   var clockNode = null; /* the game's own "wave in mm:ss" banner text */
   var clockDiv = null; /* our host-authoritative replacement for it */
   var clockIsHost = false;
@@ -364,6 +369,11 @@
 
   function parkAllies() {
     if (!alliesArr) return;
+    if (clockIsHost) {
+      /* the host's squad IS the room's NPCs: let them live, and stream them */
+      releaseAllies();
+      return;
+    }
     try {
       for (var i = 0; i < alliesArr.length; i++) {
         var a = alliesArr[i];
@@ -528,8 +538,8 @@
     g.tracer = function (a, b, col) {
       try {
         /* only the local player's own tracers start within arm's reach of us */
-        var root = selfRig && selfRig.root ? selfRig.root.position : null;
-        if (root && a && b && Math.hypot(a.x - root.x, a.z - root.z) < 3 && shotBudget > 0) {
+        var root = g.pBody && g.pBody.pos ? g.pBody.pos : selfRig && selfRig.root ? selfRig.root.position : null;
+        if (root && a && b && Math.hypot(a.x - root.x, a.z - root.z) < 2 && shotBudget > 0) {
           shotBudget--;
           post({
             t: "mp-shot",
@@ -725,6 +735,8 @@
    * through pauses, because this runs on our own animation frame. */
   function followTime(nowMs) {
     if (!gameRef || !hostTime) return;
+    if (nowMs < skipGrace) return; /* the wave-end flow owns the game right now */
+    if (gameRef.panel || gameRef.cutscene) return; /* let panels finish cleanly */
     var el = (nowMs - hostTimeAt) / 1000;
     if (!(el >= 0)) el = 0;
     if (!clockIsHost) applyTime(gameRef, hostTime, el);
@@ -835,7 +847,8 @@
   }
 
   function voteTick(nowMs) {
-    if (!(coOp && screen === "playing")) {
+    var blocked = !!(gameRef && (gameRef.panel || gameRef.paused || gameRef.cutscene));
+    if (!(coOp && screen === "playing") || blocked) {
       if (voteBtn) voteBtn.style.display = "none";
       return;
     }
@@ -854,6 +867,8 @@
     btn.textContent = (myVote ? "✔ " : "⏭ ") + "ข้ามช่วงนี้ " + got + "/" + total;
     if (total > 1 && got >= total && clockIsHost && g) {
       executeSkip(g);
+      post({ t: "mp-skipexec", ph: String(g.phase) });
+      skipGrace = nowMs + 3000;
       myVote = 0;
       voteMap = new Map();
       voteId = -1;
@@ -909,6 +924,130 @@
       pts[i].q.x = cx + (col - (inRow - 1) / 2) * sp;
       pts[i].q.z = cz + row * sp;
     }
+  }
+
+  /* ------------------------------------------- the base crew, everywhere */
+
+  /* The host's AI squad is the one true set of NPCs: the host streams them,
+   * guests park their private copy and wear the host's instead (as remote
+   * rigs), so the base is never empty and never doubled. */
+  function npcSync(nowMs) {
+    if (!clockIsHost || nowMs - lastNpcPost < 200) return;
+    lastNpcPost = nowMs;
+    var g = gameRef;
+    if (!g || !g.allies) return;
+    var list = [];
+    for (var i = 0; i < g.allies.length && list.length < 8; i++) {
+      var a = g.allies[i];
+      if (!a || a.dead || a.removed || !a.actor || !a.actor.root) continue;
+      var p = a.actor.root.position;
+      if (!p || !isFinite(p.x)) continue;
+      list.push([
+        String(a.name || a.charId || "npc"),
+        String(a.charId || "dell"),
+        Math.round(p.x * 100) / 100,
+        Math.round(p.y * 100) / 100,
+        Math.round(p.z * 100) / 100,
+        Math.round((a.actor.root.rotation.y || 0) * 100) / 100,
+        Math.round(a.hp || 0)
+      ]);
+    }
+    post({ t: "mp-npc", list: list });
+  }
+
+  function updateNpcs(list) {
+    var seen = new Map();
+    var i;
+    for (i = 0; i < list.length; i++) {
+      var row = list[i];
+      if (!Array.isArray(row) || row.length < 6) continue;
+      var id = "npc-" + row[0];
+      if ((row[6] || 0) <= 0) continue;
+      seen.set(id, true);
+      var rec = remotes.get(id);
+      if (!rec) rec = addRemote(id, { name: row[0], char: { id: row[1] || "dell", color: 0x9a8f7a, weapon: "rifle" } });
+      if (!rec) continue;
+      rec.npc = true;
+      rec.tx = [row[2], row[3], row[4]];
+      rec.tRy = row[5];
+      rec.seen = performance.now();
+    }
+    remotes.forEach(function (rc, id) {
+      if (rc.npc && !seen.has(id)) removeRemote(id);
+    });
+  }
+
+  /* -------------------------------------- sentries: shared builds + prices */
+
+  function clearSlotLabels() {
+    for (var i = 0; i < slotLabels.length; i++) {
+      try {
+        if (slotLabels[i].el.parentNode) slotLabels[i].el.parentNode.removeChild(slotLabels[i].el);
+      } catch (e) {}
+    }
+    slotLabels.length = 0;
+  }
+
+  function placeSlotLabel(sl, w, h) {
+    var el = sl.el;
+    if (!el) return;
+    var TH = window.__THREE__;
+    if (!TH || !TH.Vector3 || !cam) {
+      el.style.display = "none";
+      return;
+    }
+    try {
+      var v = new TH.Vector3(sl.x, sl.y, sl.z);
+      v.project(cam);
+      if (!isFinite(v.x) || !isFinite(v.y) || v.z > 1 || v.z < -1) {
+        el.style.display = "none";
+        return;
+      }
+      el.style.display = "block";
+      el.style.left = (v.x * 0.5 + 0.5) * w + "px";
+      el.style.top = (-v.y * 0.5 + 0.5) * h + "px";
+    } catch (e) {
+      el.style.display = "none";
+    }
+  }
+
+  /* Sentry slots live in `decor.mounts` and the built state in `mounts`;
+   * the engine even ships buildSentryFree() — so a friend's build appears
+   * here for free, and empty slots wear their crafting price as a label. */
+  function mountSync(nowMs, w, h) {
+    var g = gameRef;
+    if (!g || !g.mounts) return;
+    if (nowMs - lastMountPost >= 1000) {
+      lastMountPost = nowMs;
+      var m = [];
+      for (var i = 0; i < g.mounts.length; i++) {
+        var mo = g.mounts[i];
+        m.push([mo && mo.built ? 1 : 0, Math.round((mo && mo.hp) || 0)]);
+      }
+      post({ t: "mp-mount", m: m });
+    }
+    if (nowMs - lastLabel >= 1000) {
+      lastLabel = nowMs;
+      clearSlotLabels();
+      var dec = g.decor && g.decor.mounts;
+      if (dec && document.createElement) {
+        var scrapN = g.char && g.char.id === "dell" ? 4 : 6;
+        for (var j = 0; j < dec.length && j < g.mounts.length; j++) {
+          if (g.mounts[j] && g.mounts[j].built) continue;
+          var t = dec[j];
+          if (!t || !t.pos || !isFinite(t.pos.x)) continue;
+          var el = document.createElement("div");
+          el.className = "mp-slot";
+          el.setAttribute("data-i18n-skip", "");
+          el.textContent = "ช่องป้อม · สร้าง: เศษเหล็ก×" + scrapN + " · แบต×1 · ลวด×2";
+          try {
+            overlay.appendChild(el);
+            slotLabels.push({ el: el, x: t.pos.x, y: (t.pos.y || 0) + 1.7, z: t.pos.z });
+          } catch (e) {}
+        }
+      }
+    }
+    for (var k = 0; k < slotLabels.length; k++) placeSlotLabel(slotLabels[k], w, h);
   }
 
   /* --------------------------------------------- friends' flashlights */
@@ -1248,10 +1387,15 @@
       "background:#e23b3b;margin-right:5px;vertical-align:1px;box-shadow:0 0 6px #e23b3b}" +
       ".mp-tag em{display:block;font:400 10px/1.3 'Kanit',sans-serif;font-style:normal;" +
       "color:#ffd7a8;opacity:.9}" +
-      ".mp-vote{position:absolute;right:14px;bottom:70px;pointer-events:auto;" +
+      ".mp-slot{position:absolute;transform:translate(-50%,-100%);white-space:nowrap;" +
+      "font:500 11px/1.3 'Kanit','Noto Sans Thai',sans-serif;color:#ffe0b0;" +
+      "text-shadow:0 1px 2px #000;padding:1px 7px;background:rgba(15,9,5,.62);" +
+      "border:1px solid rgba(230,170,80,.45);border-radius:3px}" +
+      ".mp-vote{position:absolute;left:50%;bottom:44px;transform:translateX(-50%);" +
+      "pointer-events:auto;" +
       "cursor:pointer;font:600 13px/1.2 'Kanit','Noto Sans Thai',sans-serif;color:#fff;" +
       "background:rgba(20,10,8,.78);border:1px solid rgba(220,120,60,.6);border-radius:4px;" +
-      "padding:6px 12px;text-shadow:0 1px 2px #000}" +
+      "padding:6px 12px;text-shadow:0 1px 2px #000;z-index:5}" +
       ".mp-clock{position:absolute;transform:translate(-50%,0);white-space:nowrap;" +
       "font:600 15px/1.3 'Kanit','Noto Sans Thai',sans-serif;color:#fff;" +
       "text-shadow:0 1px 3px #000,0 0 10px rgba(0,0,0,.9);padding:2px 10px;" +
@@ -1747,9 +1891,12 @@
               followTime(nowMs); /* write first … */
               sendTime(nowMs); /* … so the host's snapshot is never stale */
               enemySync(nowMs);
+              npcSync(nowMs);
+              mountSync(nowMs, window.innerWidth || 1280, window.innerHeight || 720);
               tidyPickups(nowMs);
               voteTick(nowMs);
             } else {
+              clearSlotLabels();
               if (prevPlaying) {
                 /* a finished run: the next one gets a fresh squad and a fresh
                  * engine instance, so drop the old handles and re-arm */
@@ -1811,6 +1958,10 @@
           voteId = -1;
           voteMap = new Map();
           if (voteBtn) voteBtn.style.display = "none";
+          clearSlotLabels();
+          remotes.forEach(function (rc, id) {
+            if (rc.npc) removeRemote(id);
+          });
           mpSeq = 0;
           lastAlive.clear();
           seqSnap.clear();
@@ -1833,6 +1984,38 @@
         case "mp-clockset":
           clockLeft = typeof d.left === "number" && d.left >= 0 ? d.left : -1;
           clockLeftAt = performance.now();
+          break;
+        case "mp-skipexec":
+          if (gameRef) {
+            executeSkip(gameRef);
+            skipGrace = performance.now() + 3000;
+          }
+          break;
+        case "mp-npc":
+          if (Array.isArray(d.list) && !clockIsHost) updateNpcs(d.list);
+          break;
+        case "mp-mount":
+          if (gameRef && gameRef.mounts && Array.isArray(d.m)) {
+            for (var mi = 0; mi < d.m.length && mi < gameRef.mounts.length; mi++) {
+              var moI = gameRef.mounts[mi];
+              if (!moI || !Array.isArray(d.m[mi])) continue;
+              var wantI = !!d.m[mi][0];
+              if (wantI && !moI.built) {
+                try {
+                  gameRef.buildSentryFree(mi, d.m[mi][1] || 150);
+                  moI.__mpFromPeer = true;
+                } catch (e) {}
+              } else if (!wantI && moI.built && moI.__mpFromPeer) {
+                try {
+                  if (moI.group && moI.group.parent) moI.group.parent.remove(moI.group);
+                } catch (e) {}
+                moI.group = null;
+                moI.built = false;
+                moI.hp = 0;
+                moI.__mpFromPeer = false;
+              }
+            }
+          }
           break;
         case "mp-shot":
           if (Array.isArray(d.a) && Array.isArray(d.b)) {

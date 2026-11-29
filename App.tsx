@@ -257,6 +257,7 @@ export default function App() {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [profile, setProfile] = useState(() => readProfile());
   const [myChar, setMyChar] = useState(() => readProfile().lastChar);
+  const myCharRef = useRef(myChar);
 
   const roomRef = useRef<any>(null);
   const trRef = useRef<any>(null);
@@ -269,6 +270,9 @@ export default function App() {
   const kdRef = useRef<any>(null);
   const vtRef = useRef<any>(null);
   const shRef = useRef<any>(null);
+  const skRef = useRef<any>(null);
+  const alRef = useRef<any>(null);
+  const mtRef = useRef<any>(null);
   const clkRef = useRef<any>(null);
   const clkPending = useRef<Record<string, number>>({});
   const clkOffset = useRef<Record<string, number>>({});
@@ -378,6 +382,27 @@ export default function App() {
             if (res && typeof res.catch === "function") res.catch(() => {});
           } catch (e) {}
         }
+      } else if (d.t === "mp-skipexec") {
+        if (roomRef.current && skRef.current) {
+          try {
+            const res = skRef.current.send({ ph: d.ph });
+            if (res && typeof res.catch === "function") res.catch(() => {});
+          } catch (e) {}
+        }
+      } else if (d.t === "mp-npc") {
+        if (roomRef.current && alRef.current && Array.isArray(d.list)) {
+          try {
+            const res = alRef.current.send({ list: d.list });
+            if (res && typeof res.catch === "function") res.catch(() => {});
+          } catch (e) {}
+        }
+      } else if (d.t === "mp-mount") {
+        if (roomRef.current && mtRef.current && Array.isArray(d.m)) {
+          try {
+            const res = mtRef.current.send({ m: d.m });
+            if (res && typeof res.catch === "function") res.catch(() => {});
+          } catch (e) {}
+        }
       } else if (d.t === "mp-shot") {
         if (roomRef.current && shRef.current && Array.isArray(d.a)) {
           try {
@@ -421,6 +446,10 @@ export default function App() {
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, []);
+
+  useEffect(() => {
+    myCharRef.current = myChar;
+  }, [myChar]);
 
   /* the bridge's skip-vote button needs to know how many players there are */
   useEffect(() => {
@@ -591,6 +620,9 @@ export default function App() {
     kdRef.current = null;
     vtRef.current = null;
     shRef.current = null;
+    skRef.current = null;
+    alRef.current = null;
+    mtRef.current = null;
     clkRef.current = null;
     clkPending.current = {};
     clkOffset.current = {};
@@ -666,6 +698,21 @@ export default function App() {
         });
         const vt = r.makeAction<{ vid: number; v: number }>("vt");
         vtRef.current = vt;
+        const sk = r.makeAction<{ ph: string }>("sk");
+        skRef.current = sk;
+        sk.onMessage((msg: any) => {
+          postToGame({ t: "mp-skipexec", ph: (msg && msg.ph) || "" });
+        });
+        const al = r.makeAction<{ list: any[] }>("al");
+        alRef.current = al;
+        al.onMessage((msg: any) => {
+          if (msg && Array.isArray(msg.list)) postToGame({ t: "mp-npc", list: msg.list });
+        });
+        const mt = r.makeAction<{ m: number[][] }>("mt");
+        mtRef.current = mt;
+        mt.onMessage((msg: any) => {
+          if (msg && Array.isArray(msg.m)) postToGame({ t: "mp-mount", m: msg.m });
+        });
         const sh = r.makeAction<{ a: number[]; b: number[] }>("sh");
         shRef.current = sh;
         sh.onMessage((msg: any) => {
@@ -733,7 +780,9 @@ export default function App() {
 
         go.onMessage((data: any, ctx: any) => {
           const modeId = (data && data.mode) || "story";
-          const charId = (data && data.char) || "dell";
+          /* the host's `char` is only a fallback: you play as whoever YOU
+           * picked in the lobby, never as the host's character */
+          const charId = myCharRef.current || (data && data.char) || "dell";
           const off = clkOffset.current[ctx.userId] || 0;
           const at = (typeof data.at === "number" ? data.at : Date.now() + 4000) - off;
           pushLine({ from: "", text: peerName(ctx.userId) + " สั่งเริ่มเกม", sys: true });
