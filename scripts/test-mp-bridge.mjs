@@ -297,6 +297,11 @@ const gameFrame = ({ loading = false } = {}) => {
   step();
 };
 
+/* ---------- helpers for the room-life tests ---------- */
+const remotesHas = (name) =>
+  overlay.children.some((c) => c.className === "mp-tag" && c.children[1] && c.children[1].textContent === name);
+const voteBtnNow = () => overlay.children.find((c) => c.className === "mp-vote");
+
 /* ---------- assertions ---------- */
 let failures = 0;
 const ok = (label, cond, extra = "") => {
@@ -1121,6 +1126,114 @@ ok(
   "the torch item leaves with its owner",
   !scene.children.some((c) => c.name === "mp-lamp" || c.name === "mp-beam")
 );
+
+/* -------------------- the host's squad is the room's NPCs */
+send({ t: "mp-clockrole", host: true });
+gameFrame();
+ok("the host keeps its own squad alive and visible", fakeAlly.actor.root.visible === true);
+send({ t: "mp-clockrole", host: false });
+gameFrame();
+ok("guests still park their private copy", fakeAlly.actor.root.visible === false);
+
+gameMock.allies = [
+  {
+    name: "Ludwig",
+    charId: "ludwig",
+    hp: 100,
+    actor: { root: Object.assign(element("group"), { position: vec(20, 2, 20), rotation: { y: 1 } }) },
+  },
+];
+send({ t: "mp-clockrole", host: true });
+posted.length = 0;
+nowMs += 250;
+gameFrame();
+const npcMsg = posted.find((m) => m.t === "mp-npc");
+ok("the host streams its squad to the room", !!npcMsg && npcMsg.list[0][0] === "Ludwig" && npcMsg.list[0][6] === 100);
+
+send({ t: "mp-clockrole", host: false });
+send({ t: "mp-npc", list: [["Mundy", "mundy", 50, 2, 50, 0, 100]] });
+gameFrame();
+gameFrame();
+ok("guests wear the host's NPCs instead of their own", !!remotesHas("Mundy"));
+send({ t: "mp-npc", list: [] });
+gameFrame();
+ok("an NPC that leaves the host's squad leaves every screen", !remotesHas("Mundy"));
+
+/* -------------------- sentries: shared builds + craft prices */
+sandbox.__THREE__.Vector3 = class {
+  constructor(x, y, z) {
+    this.x = x;
+    this.y = y;
+    this.z = z;
+  }
+  project() {
+    this.x = 0.2;
+    this.y = 0.1;
+    this.z = 0;
+    return this;
+  }
+  clone() {
+    return this;
+  }
+};
+gameMock.mounts = [
+  { built: false, hp: 0 },
+  { built: true, hp: 150, group: null },
+];
+gameMock.decor = { mounts: [{ pos: { x: 20, y: 0, z: 20 }, yaw: 0 }, { pos: { x: 22, y: 0, z: 22 }, yaw: 0 }] };
+gameMock.char = { id: "dell" };
+gameMock.buildSentryFree = function (i, hp) {
+  const g = { parent: null };
+  scene.add(g);
+  this.mounts[i].built = true;
+  this.mounts[i].hp = hp;
+  this.mounts[i].group = g;
+};
+posted.length = 0;
+nowMs += 1100;
+gameFrame();
+const mountMsg = posted.find((m) => m.t === "mp-mount");
+ok("sentry states are shared once a second", !!mountMsg && mountMsg.m[0][0] === 0 && mountMsg.m[1][0] === 1);
+const slotEl = overlay.children.find((c) => c.className === "mp-slot");
+ok(
+  "empty slots wear their crafting price",
+  !!slotEl && /เศษเหล็ก×4/.test(slotEl.textContent) && /แบต×1/.test(slotEl.textContent) && /ลวด×2/.test(slotEl.textContent),
+  slotEl ? slotEl.textContent : ""
+);
+ok("built slots wear no label", overlay.children.filter((c) => c.className === "mp-slot").length === 1);
+ok("the label rides in screen space", slotEl.style.display === "block" && /px$/.test(slotEl.style.left));
+
+send({ t: "mp-mount", m: [[1, 120], [1, 150]] });
+ok("a friend's sentry is built here for free", gameMock.mounts[0].built === true && gameMock.mounts[0].hp === 120);
+send({ t: "mp-mount", m: [[0, 0], [1, 150]] });
+ok("…and leaves when it leaves their screen", gameMock.mounts[0].built === false);
+
+/* -------------------- skip lands on every machine, panels stay clean */
+send({ t: "mp-timeset", h: 20, rt: 500, cd: 90, wv: 2, wt: 7, ph: "prep" });
+gameMock.phase = "wave";
+const skipE = mkEnemy();
+skipE.__mpSeq = 90;
+gameMock.enemies.push(skipE);
+gameMock.spawnQ = [{}];
+const cdBeforeSkip = gameMock.countdown;
+send({ t: "mp-skipexec", ph: "wave" });
+ok("the skip executes on guests too", skipE.hp === 0 && gameMock.spawnQ.length === 0);
+nowMs += 500;
+gameFrame();
+ok(
+  "the timeline hands off while the wave-end flow runs",
+  Math.abs(gameMock.countdown - cdBeforeSkip) < 1e-9
+);
+
+gameMock.panel = true;
+nowMs += 4000;
+gameFrame();
+ok("panels also pause the timeline overwrite", Math.abs(gameMock.countdown - cdBeforeSkip) < 1e-9);
+ok("the vote button hides while a panel is up", voteBtnNow().style.display === "none");
+gameMock.panel = false;
+nowMs += 300;
+gameFrame();
+ok("…and comes back once it closes", voteBtnNow().style.display === "block");
 
 /* disable */
 send({ t: "mp-disable" });
