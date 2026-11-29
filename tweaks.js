@@ -20,6 +20,39 @@
     return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || !!t.isContentEditable;
   }
 
+  /* Keep the embedded game on the phone's real viewport. After a forced
+   * orientation change, ask the game to recalculate its canvas dimensions. */
+  function fitGameViewport() {
+    var meta = document.querySelector('meta[name="viewport"]');
+    if (!meta) {
+      meta = document.createElement("meta");
+      meta.name = "viewport";
+      document.head.appendChild(meta);
+    }
+    meta.setAttribute(
+      "content",
+      "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    );
+    document.documentElement.style.width = "100%";
+    document.documentElement.style.height = "100%";
+    document.documentElement.style.overflow = "hidden";
+    if (document.body) {
+      document.body.style.width = "100%";
+      document.body.style.height = "100%";
+      document.body.style.margin = "0";
+      document.body.style.overflow = "hidden";
+    }
+  }
+
+  fitGameViewport();
+  window.addEventListener("orientationchange", function () {
+    window.setTimeout(function () {
+      fitGameViewport();
+      window.dispatchEvent(new Event("resize"));
+    }, 300);
+  });
+  window.addEventListener("resize", fitGameViewport);
+
   document.addEventListener(
     "keydown",
     function (e) {
