@@ -64,3 +64,45 @@
 5. อย่าลืมบันทึกเกมจาก Main Hall
 
 **SURVIVE THE WAVES. DEFEND THE BASE.**
+
+---
+
+## เล่นออนไลน์ (GitHub Pages)
+
+หลัง deploy สำเร็จ เกมจะเล่นได้ที่:
+
+👉 <https://krittisak30102552-sys.github.io/DON-T-JOIN-TEAM-RED/>
+
+> **ต้องตั้งค่าหนึ่งครั้งก่อน:** เปิด <https://github.com/krittisak30102552-sys/DON-T-JOIN-TEAM-RED/settings/pages>
+> แล้วตั้ง **Build and deployment → Source = GitHub Actions** จากนั้นกด **Re-run jobs** ของ workflow
+> "Deploy game to GitHub Pages" (ถ้าไม่ตั้งค่าขั้นนี้ job `deploy` จะล้มเหลวด้วยสถานะ *Get Pages site failed*)
+
+## โครงสร้างโปรเจกต์
+
+| ไฟล์ | หน้าที่ |
+|---|---|
+| `game.html` | ตัวเกมต้นฉบับแบบ single-file (React + Three.js + three-mesh-bvh รวมเป็นไฟล์เดียว) |
+| `i18n.js` | ตัวแปลภาษา ไทย ⇄ EN ขณะรัน (สลับด้วยปุ่ม `F2` หรือปุ่มล่างจอ) |
+| `i18n-dict.txt` | พจนานุกรมคำแปล ใช้รูปแบบ `ENGLISH => ไทย` |
+| `App.tsx` | โหลด `game.html` + สคริปต์แปลภาษา แล้วยิงเข้า `<iframe srcDoc>` |
+| `index.html`, `main.tsx`, `index.css` | เปลือกแอป Vite + React |
+| `vite.config.ts` | ตั้ง `base: "./"` และ `vite-plugin-singlefile` เพื่อให้รันบน GitHub Pages ใต้ `/<repo>/` ได้ |
+| `.github/workflows/deploy.yml` | Build แล้ว deploy ขึ้น GitHub Pages อัตโนมัติทุกครั้งที่ push เข้า `main` |
+
+## รันบนเครื่อง
+
+```bash
+npm ci          # ติดตั้ง dependencies
+npm run dev     # dev server (http://localhost:5173)
+npm run build   # build เป็น dist/index.html ไฟล์เดียว
+npm run preview # ลองเปิดผลลัพธ์ที่ build ได้
+```
+
+ผลลัพธ์ทั้งหมดอยู่ใน `dist/index.html` ไฟล์เดียว เปิดด้วยเบราว์เซอร์ได้โดยตรงโดยไม่ต้องมีเซิร์ฟเวอร์
+
+## การ Deploy
+
+1. Push เข้า branch `main` → workflow `Deploy game to GitHub Pages` จะทำงานเอง
+2. Job `build` จะรัน `npm ci` + `npm run build` แล้วอัปโหลด `dist/` เป็น Pages artifact
+3. Job `deploy` จะเผยแพร่ artifact ขึ้น GitHub Pages
+4. สั่งรันเองโดยไม่ push ได้จากแท็บ **Actions → Deploy game to GitHub Pages → Run workflow**
