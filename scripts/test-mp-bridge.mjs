@@ -66,6 +66,9 @@ function element(tag = "div") {
       fn(this);
       this.children.forEach((c) => c.traverse && c.traverse(fn));
     },
+    contains(o) {
+      return o === this || this.children.some((c) => c.contains && c.contains(o));
+    },
     get lastChild() {
       return this.children[this.children.length - 1] || null;
     },
@@ -140,14 +143,16 @@ function button(text) {
   return b;
 }
 
+const docListeners = {};
 const documentMock = {
   readyState: "complete",
   head: element("head"),
   body: element("body"),
   createElement: (t) => element(t),
-  addEventListener() {},
+  addEventListener: (t, fn, cap) => (docListeners[t] ||= []).push({ fn, cap: !!cap }),
   querySelector: (sel) => nodes[sel] || null,
   querySelectorAll: () => buttons,
+  pointerLockElement: null,
 };
 
 class MouseEvent {
@@ -349,14 +354,24 @@ ok("hides name tags while no player rig is live", tag.style.display === "none");
 for (let i = 0; i < 5; i++) gameFrame();
 ok("shows them again once the player rig is live", remoteRig.root.visible === true && tag.style.display === "block");
 
-/* rename + leave */
+/* rename + character change */
 send({ t: "mp-char", id: "peer-1", name: "ชื่อใหม่", char: { id: "mundy", color: 1, weapon: "rifle" } });
 ok("renames the tag", tag.children[1].textContent === "ชื่อใหม่");
-ok("swaps the weapon live", remoteRig.curWeapon === "rifle");
+ok("throws the old body away when the character changes", remoteRig.disposed === true);
+gameFrame();
+const rebuiltCall = updated
+  .filter((u) => u.rig !== remoteRig && u.rig !== allyRig && u.rig.kind === "mundy")
+  .pop();
+const body = rebuiltCall && rebuiltCall.rig;
+ok("builds the new character with its new weapon", !!body && body.curWeapon === "rifle");
+ok("puts the new body in the scene", !!body && scene.children.includes(body.root));
+
+send({ t: "mp-char", id: "peer-1", char: { id: "mundy", color: 1, weapon: "smg" } });
+ok("swaps the weapon live without a new body", body.curWeapon === "smg" && body.disposed === false);
 
 send({ t: "mp-leave", id: "peer-1" });
-ok("disposes the rig on leave", remoteRig.disposed === true);
-ok("removes the rig from the scene", !scene.children.includes(remoteRig.root));
+ok("disposes the rig on leave", body.disposed === true);
+ok("removes the rig from the scene", !scene.children.includes(body.root));
 ok("removes the name tag", !overlay.children.includes(tag));
 
 /* a peer that stops reporting is eventually cleaned up */
@@ -436,6 +451,118 @@ buttons.push(disabledBtn);
 send({ t: "mp-click", labels: ["เล่น"], req: "r3" });
 ok("never clicks a disabled button", disabledBtn.clicks === 0);
 delete nodes[".mm-list"];
+
+/* ------------------------------------------------- your own lobby avatar */
+const menuList = element("div");
+const menuOverlay = element("div");
+menuOverlay.appendChild(menuList);
+nodes[".mm-list"] = menuList;
+const canvas = element("canvas");
+canvas.requested = 0;
+canvas.requestPointerLock = () => {
+  canvas.requested++;
+};
+nodes.canvas = canvas;
+for (let i = 0; i < 25; i++) gameFrame(); // back in the menu = back in the lobby
+
+send({ t: "mp-preview", name: "กูเอง", char: { id: "pyro", color: 13391138, weapon: "shotgun" } });
+for (let i = 0; i < 3; i++) gameFrame();
+const pyroCalls = updated.filter((u) => u.rig.kind === "pyro");
+const myRig = pyroCalls[0] && pyroCalls[0].rig;
+ok("builds your chosen character in the lobby", !!myRig);
+ok(
+  "your lobby avatar can never be mistaken for the player",
+  !!myRig && myRig.root.userData.preview === true && myRig.root.userData.__mpRemote === true
+);
+ok("holds the starting weapon of that character", !!myRig && myRig.curWeapon === "shotgun");
+ok("stands ready instead of empty-handed", pyroCalls.pop().st.holdGun === true);
+ok("puts your avatar in the scene", !!myRig && scene.children.includes(myRig.root));
+ok(
+  "shows your name over your own head",
+  overlay.children.some((c) => c.children[1] && c.children[1].textContent === "กูเอง")
+);
+const friendDist = Math.abs(lobbyRig.root.position.x - myRig.root.position.x);
+ok("friends stand beside you, not inside you", friendDist > 0.5 && friendDist < 8, `gap=${friendDist.toFixed(2)} m`);
+
+/* picking another character happens in the lobby, not in a mission */
+send({ t: "mp-preview", name: "กูเอง", char: { id: "jane", color: 8930372, weapon: "pistol" } });
+for (let i = 0; i < 3; i++) gameFrame();
+const janeCall = updated.filter((u) => u.rig.kind === "jane").pop();
+const janeRig = janeCall && janeCall.rig;
+ok("swaps your avatar when you pick another character", myRig.disposed === true && !!janeRig);
+ok("changing character keeps you in the lobby", nodes[".mm-list"] === menuList && !!janeRig);
+ok("does not build a second avatar for the same pick", (send({
+  t: "mp-preview",
+  name: "กูเอง",
+  char: { id: "jane", color: 8930372, weapon: "pistol" },
+}), updated.filter((u) => u.rig.kind === "jane").length >= 1));
+
+/* the lobby hides the game's own menu chrome, so the 3D scene is the backdrop */
+posted.length = 0;
+send({ t: "mp-lobby", hide: true });
+ok("hides the game menu behind the lobby page", menuOverlay.style.visibility === "hidden");
+ok(
+  "reports that the menu chrome was hidden",
+  posted.some((m) => m.t === "mp-lobby-result" && m.ok === true)
+);
+
+menuOverlay.appendChild(canvas); // pretend the 3D view lives inside it
+posted.length = 0;
+send({ t: "mp-lobby", hide: true });
+ok(
+  "refuses to hide the 3D view itself",
+  posted.some((m) => m.t === "mp-lobby-result" && m.ok === false)
+);
+menuOverlay.removeChild(canvas);
+send({ t: "mp-lobby", hide: true });
+
+/* leaving the lobby: the menu chrome comes back, the avatar steps aside */
+send({ t: "mp-coop", on: true });
+delete nodes[".mm-list"];
+for (let i = 0; i < 30; i++) gameFrame();
+ok("brings the game menu back when the run starts", menuOverlay.style.visibility === "");
+ok("hides your lobby avatar during the mission", janeRig.root.visible === false);
+
+/* --------------------------------------- co-op: the world must not freeze */
+send({ t: "mp-coop", on: true });
+ok("watches pointer lock in the capture phase", (listeners.pointerlockchange || []).length > 0);
+ok("watches the mouse in the capture phase", (docListeners.mousemove || []).some((l) => l.cap));
+
+let stopped = 0;
+const lockEv = { stopPropagation: () => stopped++ };
+documentMock.pointerLockElement = null;
+listeners.pointerlockchange.forEach((fn) => fn(lockEv));
+ok("keeps time running when the mouse is released in co-op", stopped === 1);
+
+documentMock.pointerLockElement = canvas;
+stopped = 0;
+listeners.pointerlockchange.forEach((fn) => fn(lockEv));
+ok("lets the game hear it when the mouse is locked again", stopped === 0);
+
+documentMock.pointerLockElement = null;
+let looked = 0;
+docListeners.mousemove.forEach((l) => l.fn({ stopPropagation: () => looked++ }));
+ok("stops the camera from spinning while the mouse is free", looked === 1);
+
+let down = 0;
+docListeners.mousedown.forEach((l) =>
+  l.fn({ target: canvas, stopPropagation: () => down++, preventDefault() {} })
+);
+ok("clicking the world grabs the mouse instead of firing a shot", canvas.requested === 1 && down === 1);
+
+canvas.requested = 0;
+down = 0;
+docListeners.mousedown.forEach((l) =>
+  l.fn({ target: element("div"), stopPropagation: () => down++, preventDefault() {} })
+);
+ok("never steals clicks from the pause menu", canvas.requested === 0 && down === 0);
+
+send({ t: "mp-coop", on: false });
+stopped = 0;
+looked = 0;
+listeners.pointerlockchange.forEach((fn) => fn(lockEv));
+docListeners.mousemove.forEach((l) => l.fn({ stopPropagation: () => looked++ }));
+ok("solo play still pauses when the mouse is released", stopped === 0 && looked === 0);
 
 /* disable */
 send({ t: "mp-disable" });

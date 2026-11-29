@@ -31,11 +31,16 @@
 
   var enabled = false;
   var wrapped = false;
+  var coOp = false; /* inside a room: never let the world freeze on its own */
   var CS = null;
   var cam = null;
   var scene = null;
   var overlay = null;
   var styleEl = null;
+  var previewRec = null; /* your own avatar, standing in the lobby */
+  var menuUiHidden = false;
+  var menuUiWant = false; /* what the parent asked for, even before it was possible */
+  var menuUiEl = null; /* the menu chrome we hid, so we can bring it back */
 
   var samples = []; /* { rig, dt, st } collected during the current game frame */
   var scores = new Map(); /* rig -> smoothed camera distance */
@@ -172,7 +177,9 @@
         if (label.indexOf("SELECT MODE") >= 0 || label.indexOf("เลือกโหมด") >= 0) return "mode";
         return "panel";
       }
-      return "playing";
+      /* no menu chrome: either a run is under way, or the game is still loading
+       * (while loading, no rig of ours is being animated yet) */
+      return selfRig ? "playing" : "loading";
     } catch (e) {
       return "playing";
     }
@@ -187,9 +194,97 @@
     lastScreenCheck = now;
     var next = detectScreen();
     if (next !== screen) {
+      var wasLobby = isLobby();
       screen = next;
+      /* the run started: put the game's own menus back and let it drive input */
+      if (wasLobby && !isLobby()) menuUiWant = false;
       post({ t: "mp-screen", screen: screen });
     }
+    /* the parent may have asked for the chrome to be hidden before the menus
+     * existed (joining a room during the loading screen) — keep trying */
+    if (menuUiWant !== menuUiHidden) setMenuUi(menuUiWant);
+  }
+
+  function gameCanvas() {
+    try {
+      return document.querySelector("canvas");
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /* Hide the game's own menu chrome so the parent can draw a lobby on top of the
+   * live 3D scene (your character and your friends are standing right there).
+   * The canvas branch is never touched, and everything is restored as soon as a
+   * run starts. */
+  function menuChrome() {
+    try {
+      var mm = document.querySelector(".mm-list");
+      if (mm && mm.parentNode && mm.parentNode.nodeType === 1) return mm.parentNode;
+    } catch (e) {}
+    return null;
+  }
+
+  function setMenuUi(hide) {
+    /* always re-find the chrome when hiding (React may have rebuilt it), but
+     * restore the exact element we hid, even after the menus are gone */
+    var el = hide ? menuChrome() : menuUiEl || menuChrome();
+    if (!el) {
+      menuUiHidden = false;
+      menuUiEl = null;
+      return false;
+    }
+    try {
+      var canvas = gameCanvas();
+      if (canvas && el.contains(canvas)) return false; /* never hide the 3D view */
+      el.style.visibility = hide ? "hidden" : "";
+      menuUiHidden = !!hide;
+      menuUiWant = !!hide;
+      menuUiEl = hide ? el : null;
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /* ------------------------------------------------- keeping time running */
+
+  /* Losing the pointer lock makes the game pause the whole world. In co-op that
+   * means: press L or click the co-op panel and your night freezes while your
+   * friends keep fighting. While a room is open we swallow that one event, so
+   * time, monsters and the base keep running — and we take care of the two side
+   * effects ourselves (the game still believes the mouse is locked, so we block
+   * stray look-deltas and re-lock on the next click instead of firing a shot).
+   * A deliberate pause (Esc) or any menu/panel still works: those clicks land on
+   * the overlay, not on the canvas. */
+  function onLockChange(ev) {
+    if (!enabled || !coOp || screen !== "playing") return;
+    if (document.pointerLockElement) return; /* regaining the lock: pass it on */
+    try {
+      ev.stopPropagation();
+    } catch (e) {}
+  }
+
+  function onLookMove(ev) {
+    if (!enabled || !coOp || screen !== "playing") return;
+    if (document.pointerLockElement) return;
+    try {
+      ev.stopPropagation();
+    } catch (e) {}
+  }
+
+  function onRelockDown(ev) {
+    if (!enabled || !coOp || screen !== "playing") return;
+    if (document.pointerLockElement) return;
+    var canvas = gameCanvas();
+    if (!canvas || ev.target !== canvas) return; /* a menu/panel is on top */
+    try {
+      ev.stopPropagation();
+      ev.preventDefault();
+    } catch (e) {}
+    try {
+      if (canvas.requestPointerLock) canvas.requestPointerLock();
+    } catch (e) {}
   }
 
   /* Click a menu button by its visible label. Labels are matched against both
@@ -354,11 +449,48 @@
   }
 
   function applyChar(rec, ch) {
-    if (!ch || !rec.rig) return;
-    rec.char = ch;
-    try {
-      if (ch.weapon) rec.rig.setWeapon(ch.weapon);
-    } catch (e) {}
+    if (!ch || !rec) return;
+    var prev = rec.char || {};
+    var newId = ch.id ? String(ch.id) : "";
+    var sameId = !newId || newId === String(prev.id || "");
+    var sameColor = !ch.color || !prev.color || ch.color === prev.color;
+    if (!sameId || !sameColor) {
+      /* a different character (or team colour) needs a whole new rig — swapping
+       * the weapon alone would leave your friend wearing the old body */
+      var built = buildRig({ id: newId || prev.id, color: ch.color || prev.color });
+      if (built && built.root) {
+        var vis = true;
+        try {
+          vis = rec.rig.root.visible;
+        } catch (e) {}
+        try {
+          if (rec.rig && rec.rig.root && rec.rig.root.parent) rec.rig.root.parent.remove(rec.rig.root);
+        } catch (e) {}
+        try {
+          if (rec.rig && rec.rig.dispose) rec.rig.dispose();
+        } catch (e) {}
+        rec.rig = built;
+        try {
+          built.root.userData.__mpRemote = true;
+          built.root.visible = vis;
+        } catch (e) {}
+        try {
+          if (scene) scene.add(built.root);
+        } catch (e) {}
+        try {
+          if (ch.weapon || prev.weapon) built.setWeapon(ch.weapon || prev.weapon);
+        } catch (e) {}
+      }
+    } else if (rec.rig && ch.weapon) {
+      try {
+        rec.rig.setWeapon(ch.weapon);
+      } catch (e) {}
+    }
+    rec.char = {
+      id: newId || prev.id || "dell",
+      color: ch.color || prev.color || 0,
+      weapon: ch.weapon || prev.weapon || null
+    };
   }
 
   function buildRig(ch) {
@@ -433,11 +565,40 @@
     Array.from(remotes.keys()).forEach(removeRemote);
   }
 
-  /* Park the avatars beside the local player while everyone is still in the
-   * menus, so the main menu doubles as a 3D lobby. */
-  function lobbyPlace(rec, index) {
-    if (!selfRig || !selfRig.root || !cam) return false;
-    var sp = selfRig.root.position;
+  /* Where the lobby group stands. The game's menus are already a 3D scene with
+   * its own cast of characters, so we anchor on whichever rig the game is
+   * animating closest to the camera and step a little toward the camera — that
+   * keeps our party in view and out of the menu cast's way. */
+  function lobbyCenter() {
+    var ax = 0;
+    var ay = 0;
+    var az = 0;
+    if (selfRig && selfRig.root && selfRig.root.position) {
+      ax = selfRig.root.position.x;
+      ay = selfRig.root.position.y;
+      az = selfRig.root.position.z;
+    } else if (cam && cam.position) {
+      var f = camForward();
+      ax = cam.position.x + f.x * 3;
+      az = cam.position.z + f.z * 3;
+      ay = cam.position.y - 1.4;
+    } else {
+      return null;
+    }
+    if (cam && cam.position) {
+      var tx = cam.position.x - ax;
+      var tz = cam.position.z - az;
+      var tl = Math.sqrt(tx * tx + tz * tz);
+      if (tl > 0.001) {
+        ax += (tx / tl) * 1.2;
+        az += (tz / tl) * 1.2;
+      }
+    }
+    var r = camRight();
+    return { x: ax, y: ay, z: az, rx: r.x, rz: r.z };
+  }
+
+  function camRight() {
     var rx = 1;
     var rz = 0;
     try {
@@ -446,25 +607,151 @@
       rz = e[2];
     } catch (err) {}
     var len = Math.sqrt(rx * rx + rz * rz) || 1;
-    rx /= len;
-    rz /= len;
+    return { x: rx / len, z: rz / len };
+  }
 
-    var side = index % 2 === 0 ? -1 : 1;
-    var slot = Math.floor(index / 2) + 1;
-    var dist = LOBBY_GAP * slot;
-
-    var p = rec.rig.root.position;
-    p.x = sp.x + rx * dist * side;
-    p.z = sp.z + rz * dist * side;
-    p.y = sp.y;
+  function camForward() {
+    var fx = 0;
+    var fz = -1;
     try {
-      rec.rig.root.rotation.y = Math.atan2(cam.position.x - p.x, cam.position.z - p.z);
+      var e = cam.matrixWorld.elements; /* third column = the camera's +Z, which
+                                         * points away from where it looks */
+      fx = -e[8];
+      fz = -e[10];
     } catch (err) {}
+    var len = Math.sqrt(fx * fx + fz * fz) || 1;
+    return { x: fx / len, z: fz / len };
+  }
+
+  function faceCamera(root) {
+    if (!cam || !cam.position || !root || !root.position) return;
+    try {
+      root.rotation.y = Math.atan2(cam.position.x - root.position.x, cam.position.z - root.position.z);
+    } catch (e) {}
+  }
+
+  /* Park an avatar in the lobby line: slot 0 is the middle (that is you), then
+   * friends alternate left and right, 1.5 m apart. */
+  function lobbySlot(root, index) {
+    var c = lobbyCenter();
+    if (!c || !root || !root.position) return false;
+    var side = index % 2 === 0 ? -1 : 1;
+    var slot = index === 0 ? 0 : Math.floor((index - 1) / 2) + 1;
+    var dist = LOBBY_GAP * slot;
+    var p = root.position;
+    p.x = c.x + c.rx * dist * side;
+    p.z = c.z + c.rz * dist * side;
+    p.y = c.y;
+    faceCamera(root);
     return true;
+  }
+
+  function lobbyPlace(rec, index) {
+    if (!rec || !rec.rig) return false;
+    return lobbySlot(rec.rig.root, index + 1);
+  }
+
+  /* ---------------------------------------------------- your lobby avatar */
+
+  function previewState() {
+    var st = {};
+    for (var q in IDLE) st[q] = IDLE[q];
+    st.holdGun = true; /* standing ready, weapon lowered — like the menu cast */
+    return st;
+  }
+
+  function setPreview(ch, name) {
+    if (!CS || !scene) return false;
+    var id = (ch && ch.id) || "dell";
+    var color = ch && typeof ch.color === "number" && ch.color ? ch.color : 12073019;
+    var weapon = ch && ch.weapon ? String(ch.weapon) : null;
+    if (previewRec && previewRec.sig === id + "|" + color + "|" + weapon) {
+      if (name) setName(previewRec, name);
+      return true;
+    }
+    dropPreview();
+    var rig = buildRig({ id: id, color: color, weapon: weapon });
+    if (!rig || !rig.root) return false;
+    try {
+      rig.root.userData.__mpRemote = true;
+      rig.root.userData.preview = true; /* full detail, and never "the player" */
+    } catch (e) {}
+    try {
+      rig.root.traverse(function (o) {
+        o.castShadow = true;
+      });
+    } catch (e) {}
+    var rec = {
+      id: "__preview__",
+      rig: rig,
+      name: name || "คุณ",
+      sub: "",
+      char: { id: id, color: color, weapon: weapon },
+      sig: id + "|" + color + "|" + weapon,
+      tx: null,
+      tRy: 0,
+      st: null,
+      glide: 0,
+      tag: makeTag(name || "คุณ"),
+      seen: performance.now()
+    };
+    try {
+      if (weapon) rig.setWeapon(weapon);
+    } catch (e) {}
+    try {
+      scene.add(rig.root);
+    } catch (e) {}
+    previewRec = rec;
+    return true;
+  }
+
+  function dropPreview() {
+    if (!previewRec) return;
+    var rec = previewRec;
+    previewRec = null;
+    try {
+      if (rec.rig && rec.rig.root && rec.rig.root.parent) rec.rig.root.parent.remove(rec.rig.root);
+    } catch (e) {}
+    try {
+      if (rec.rig && rec.rig.dispose) rec.rig.dispose();
+    } catch (e) {}
+    try {
+      if (rec.tag && rec.tag.parentNode) rec.tag.parentNode.removeChild(rec.tag);
+    } catch (e) {}
   }
 
   function orderedIds() {
     return Array.from(remotes.keys()).sort();
+  }
+
+  function placeTag(rec, show, w, h) {
+    var el = rec.tag;
+    if (!el) return;
+    if (!show || !rec.rig || !rec.rig.root) {
+      el.style.display = "none";
+      return;
+    }
+    var v;
+    try {
+      v = rec.rig.root.position.clone();
+      v.y += TAG_RISE;
+      v.project(cam);
+    } catch (e) {
+      el.style.display = "none";
+      return;
+    }
+    if (!isFinite(v.x) || !isFinite(v.y) || v.z > 1 || v.z < -1) {
+      el.style.display = "none";
+      return;
+    }
+    var dist = 0;
+    try {
+      dist = rec.rig.root.position.distanceTo(cam.position);
+    } catch (e) {}
+    el.style.display = "block";
+    el.style.left = (v.x * 0.5 + 0.5) * w + "px";
+    el.style.top = (-v.y * 0.5 + 0.5) * h + "px";
+    el.style.opacity = dist > 70 ? "0" : dist > 45 ? "0.5" : "0.95";
   }
 
   function updateRemotes(dt, now) {
@@ -531,40 +818,36 @@
       } catch (e) {}
       /* Only show co-op avatars once the local player is really there — during a
        * loading screen no playable rig is animated and the scene is not ours. */
-      var show = !!selfRig;
+      var show = !!selfRig || (lobby && !!cam);
       try {
         rig.root.visible = show;
       } catch (e) {}
 
       /* name tag */
-      var el = rec.tag;
-      if (!el) return;
-      if (!show || (lobby ? false : !rec.tx)) {
-        el.style.display = "none";
-        return;
-      }
-      var v;
-      try {
-        v = rig.root.position.clone();
-        v.y += TAG_RISE;
-        v.project(cam);
-      } catch (e) {
-        el.style.display = "none";
-        return;
-      }
-      if (!isFinite(v.x) || !isFinite(v.y) || v.z > 1 || v.z < -1) {
-        el.style.display = "none";
-        return;
-      }
-      var dist = 0;
-      try {
-        dist = rig.root.position.distanceTo(cam.position);
-      } catch (e) {}
-      el.style.display = "block";
-      el.style.left = (v.x * 0.5 + 0.5) * w + "px";
-      el.style.top = (-v.y * 0.5 + 0.5) * h + "px";
-      el.style.opacity = dist > 70 ? "0" : dist > 45 ? "0.5" : "0.95";
+      placeTag(rec, show && (lobby || !!rec.tx), w, h);
     });
+
+    /* your own character, standing in the middle of the lobby line */
+    if (previewRec && previewRec.rig && previewRec.rig.root) {
+      var proot = previewRec.rig.root;
+      if (proot.parent !== scene) {
+        try {
+          scene.add(proot);
+        } catch (e) {}
+      }
+      if (lobby) {
+        lobbySlot(proot, 0);
+        var pst = previewState();
+        pst.t = clock;
+        try {
+          previewRec.rig.update(dt, pst);
+        } catch (e) {}
+      }
+      try {
+        proot.visible = lobby && !!cam;
+      } catch (e) {}
+      placeTag(previewRec, lobby && !!cam, w, h);
+    }
 
     if (now - lastPrune > 3000) {
       lastPrune = now;
@@ -615,9 +898,23 @@
           break;
         case "mp-disable":
           enabled = false;
+          coOp = false;
           clearRemotes();
+          dropPreview();
+          menuUiWant = false;
+          setMenuUi(false);
           scores.clear();
           lastCharSig = "";
+          break;
+        case "mp-coop":
+          coOp = !!d.on;
+          break;
+        case "mp-lobby":
+          menuUiWant = !!d.hide;
+          post({ t: "mp-lobby-result", ok: setMenuUi(menuUiWant), screen: detectScreen() });
+          break;
+        case "mp-preview":
+          post({ t: "mp-preview-result", ok: setPreview(d.char, d.name) });
           break;
         case "mp-peer":
           if (CS) addRemote(d.id, { name: d.name, char: d.char, sub: d.sub });
@@ -685,6 +982,12 @@
 
   function boot() {
     refreshHooks();
+    /* capture phase, so these run before the game's own handlers */
+    try {
+      window.addEventListener("pointerlockchange", onLockChange, true);
+      document.addEventListener("mousemove", onLookMove, true);
+      document.addEventListener("mousedown", onRelockDown, true);
+    } catch (e) {}
     requestAnimationFrame(frame);
     post({ t: "mp-bridge-loaded" });
   }
