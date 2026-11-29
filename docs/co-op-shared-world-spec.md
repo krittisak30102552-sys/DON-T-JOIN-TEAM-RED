@@ -150,3 +150,119 @@ host รับ input ของทุกคนมา:
 - ผู้เล่นหลัง carrier NAT (เน็ตมือถือ) ต้องมี TURN; เวอร์ชันปัจจุบันใส่ `openrelay.metered.ca`
   ไว้เป็น best-effort ถ้าจะเอาจริงจังควรสมัคร TURN ของตัวเอง (Metered/Twilio) แล้วใส่คีย์
 - จำนวนผู้เล่นที่แนะนำ: 2–4 คน (mesh P2P ทุกคนคุยกับทุกคน ยังไหวที่ 4 คน; เกินนั้นต้องใช้ `scale()` ของ Trystero)
+
+---
+
+# ภาคผนวก: ผลการสืบค้นจากไฟล์ที่ build แล้ว (สำคัญมาก ถ้าจะทำจากภายนอก)
+
+สืบจาก `game.html` (bundle ที่ minify แล้ว) เมื่อ 2026-11-29 — สรุปว่า **อะไรแตะได้จากข้างนอก อะไรแตะไม่ได้**
+
+## Engine class (`FT`) มีอะไรอยู่
+
+`class FT` คือ engine ทั้งก้อน ฟิลด์ที่เกี่ยวข้อง:
+
+```
+host renderer scene camera world nav atmos decor time last quality ready raf mode char running
+difficulty{hp,dmg} pBody{pos,vel,radius,height,onGround,snap} player{yaw,pitch,crouch,sprint,...}
+rig rigState stats{hp,maxHp,hunger,thirst,stamina,fatigue,fear} inv[] storage[] equip{} weapons[] cur
+fireCd reloadT reloading meleeT flashOn marked buff{resolve,adrenaline,cry} cloakT abilityCd noiseT
+enemies[] allies[] pickups[] fires[] mounts[] tempSentries[] bombs[] burning[]
+phase wave countdown waveT spawnQ[] routeName kills ammoUsed waveKills waveAmmo waveBaseDmg
+runTime bossAlive hours base gen{fuel,on,lights,sentries,broken} eventT blackoutT
+corePos input{mx,my,fire,aim,sprint,crouch,lookX,lookY} keys(Set) interactTarget
+tracers[] flashLight muzzleLight pointerLocked menuAngle menuCast[] ...
+```
+
+เมธอด (อยู่บน `FT.prototype`): `init applyQuality bindInput lockPointer toMenu buildMenuCast
+disposeMenuCast clearRun startGame spawnAllies menuFrame menuEvents idleFrame environment night
+updateLamps sim updatePlayer updateCamera selectWeapon cycleWeapon tryFire reload doMelee damageBase
+onKill updateEnemies updateAllies summonAround revealImpostor updateWaves startWave spawnEnemy endWave
+gameOver retry updateHazards explode spawnFire updateSentries updateSurvival updateEvents addItem
+removeItem dropPickup updatePickups useItem pause closePanel toggleInventory syncPlayer syncHud ...`
+
+## แตะไม่ได้ (ยืนยันแล้ว)
+
+- `const Cl={game:null}, Bw=()=>Cl.game` เป็น **module scope** — ไม่มีทางเข้าถึงจาก script ที่ inject
+  (`window.__CS` และ `window.__cam` เท่านั้นที่ถูก export ออกมา)
+- `new FT(host)` เกิดใน `useEffect` ของ component `cz()` แล้วเก็บลง `Cl.game` — **ไม่ได้เก็บใน ref/hook ใด ๆ**
+  จึง walk React fiber หาไม่เจอ
+- ลองเทคนิค `Error.prepareStackTrace` + `callsite.getThis()` เพื่อดึง `this` ของ frame ที่เรียก
+  `Rig.prototype.update` → **ใช้ไม่ได้** เพราะโค้ดใน class เป็น strict mode ทั้งหมด V8 จะคืน `getThis() === undefined`
+  (ทดสอบจริงใน Node แล้ว ทั้ง method frame และ arrow class-field frame)
+- store `zA` (class `T{state;subs=new Set}`) ก็เป็น module scope เช่นกัน → ตั้ง `screen/menu/mode/charSel/paused` ตรง ๆ ไม่ได้
+  (ตอนนี้จึงต้องใช้ `mp-click` กดปุ่มจริงแทน)
+
+**แปลว่า:** เรียก `game.startGame(mode, charId)`, `game.pause(false)`, หรือ patch `FT.prototype.updateWaves`
+จากข้างนอก **ไม่ได้เลย** — ต้องแก้ที่ซอร์ส
+
+## แตะได้ (ถ้ายังจะทำจากภายนอก)
+
+`Array.prototype.push` เป็นของ global จึง wrap ชั่วคราวเพื่อดักจับ **array ตัวจริง** ที่ engine ถืออยู่ได้
+พอได้ reference แล้ว array นั้นคือก้อนเดียวกับที่ engine mutate ตลอด → อ่าน/เขียนได้ตลอดไป
+
+```js
+const orig = Array.prototype.push;
+Array.prototype.push = function (a) {
+  if (arguments.length === 1 && a && a.actor && a.def && a.body && a.st) captured.enemies = this;
+  if (arguments.length === 1 && a && a.mesh && a.slot && a.pos)          captured.pickups = this;
+  if (gotThemAll) Array.prototype.push = orig;   // ถอดออกทันที
+  return orig.apply(this, arguments);
+};
+```
+
+สิ่งที่ได้: `enemies` `allies` `pickups` `fires` `bombs` `spawnQ` `tempSentries` `tracers` `menuCast`
+
+### รูปร่างของศัตรู (`class gB`)
+
+```
+id (ตัวนับ static, ไม่ซ้ำภายในเครื่อง) kind def(=CREATURE[kind]) actor(=rig) body{pos,vel,radius,height,onGround}
+hp maxHp yaw st(=WD()) state("move"|...|"dead") t atkT atkCd deadT stuckT lastP node nodeT wp hasWp
+aware awareT watcher hurt removed target spawnGrace bar(Group HP bar) barFg barBg hpMul dmgMul ...
+get pos() -> body.pos     get dead() -> state==="dead"
+constructor(A=game, kind, pos, wave)  ใช้แค่ A.difficulty กับ A.scene  → **สร้างเองได้** ด้วย
+  fakeGame = {difficulty:{hp:1,dmg:1}, scene: window.__cam.parent}
+```
+
+`gB` **ไม่เก็บ** back-reference ไปยัง game → จากศัตรูหนึ่งตัวไปหา `FT` ไม่ได้
+
+### สูตรล้างโลก (จาก `clearRun()` ของเกมเอง)
+
+```js
+enemies.forEach(e => { scene.remove(e.actor.root, e.bar); e.actor.dispose(); });  enemies.length = 0;
+allies .forEach(a => { scene.remove(a.actor.root);        a.actor.dispose(); });  allies.length  = 0;
+pickups.forEach(p => scene.remove(p.mesh));                                       pickups.length = 0;
+fires  .forEach(f => scene.remove(f.mesh));                                       fires.length   = 0;
+```
+
+### ทางอ่านค่าโลกแบบ universal (ไม่ต้องแตะ engine)
+
+`syncHud()` ส่ง state รูปร่างนี้เข้า store แล้ว HUD วาดเป็น DOM → **อ่านจาก DOM ได้**:
+
+```
+{hp,maxHp,hunger,thirst,stamina,fatigue,fear,wave,remaining,timer,phase,base,power,fuel,hours,weather,
+ members,membersTotal,weapon,mag,reserve,wdur,wmelee,reloading,boss,prompt,objective,area,
+ charName,charId,blackout,ability,abilityCd,abilityMax}
+```
+
+## กลไกการหยุดเกม (แก้ไปแล้วจากภายนอก ดู `mp-bridge.js`)
+
+```js
+// ใน bindInput():
+keydown Escape -> panel ? closePanel() : (!paused && !cutscene && pause(true))
+document.pointerlockchange -> ถ้าล็อกหลุด && running && !panel && !paused && !cutscene
+                              && !gameover && !touch  ->  pause(true)      // ← ตัวการทำเวลาหยุด
+pause(A){ zA.set({paused:A}); A && document.exitPointerLock() }
+toggleInventory() / interact() ก็ exitPointerLock แต่ตั้ง panel ก่อน จึงไม่โดน auto-pause
+```
+
+แก้โดยดัก capture phase ที่ `window` (มาก่อน target phase ที่ `document`) แล้ว `stopPropagation()`
+เฉพาะตอนอยู่ในห้อง co-op + `screen==="playing"` + ล็อกหลุด — พร้อมดัก `mousemove`/`mousedown`
+ที่ `document` เพื่อไม่ให้กล้องหมุนมั่วและให้คลิกฉาก = ดึงเมาส์กลับ (ไม่ยิงทิ้ง)
+
+## สรุปทางเลือก
+
+| ทาง | ได้อะไร | ราคา |
+|---|---|---|
+| แก้ที่ซอร์ส (เอกสารครึ่งบน) | โลกเดียวกันจริง 100% | ต้องมีซอร์สเกม |
+| puppet จากภายนอก (ภาคผนวกนี้) | ศัตรูตัวเดียวกัน ตำแหน่ง/เลือด/ตายตาม host, ของบนพื้นเหมือนกัน | หยุด wave logic ฝั่ง client ไม่ได้ (patch prototype ไม่ได้) → เลขคลื่น/เวลา/ฐานใน HUD ยังคนละค่า, เสี่ยง crash |
+

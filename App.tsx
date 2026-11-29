@@ -13,6 +13,7 @@ import tweaks from "./tweaks.js?raw";
 const APP_ID = "djtr-gorge-online.don-t-join-team-red";
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const MAX_PEERS_SHOWN = 8;
+const PROFILE_KEY = "djtr_profile_v1";
 
 /* Best-effort public TURN relay. Most pairs connect directly over WebRTC, but
  * players behind carrier NAT (common on mobile networks) need a relay. If this
@@ -29,21 +30,100 @@ const TURN_SERVERS = [
   },
 ];
 
-/* The game's own character roster (ids as used by window.__CS.makeHero). */
-const CHARACTERS: Record<string, string> = {
-  dell: "Dell Conagher · วิศวกร",
-  ludwig: "Dr. Ludwig · หมอ",
-  mundy: "Mundy · สไนเปอร์",
-  pyro: "Pyro · พ่นไฟ",
-  tavish: "Tavish · เดโมแมน",
-  mikhail: "Mikhail · เฮฟวี่",
-  spy: "Spy · สปาย",
-  jeremy: "Jeremy · สเกาต์",
-  jane: "Jane Doe · โซลเจอร์",
+type CharDef = {
+  id: string;
+  name: string;
+  cls: string;
+  clsTh: string;
+  hp: number;
+  stam: number;
+  speed: number;
+  start: string;
+  startTh: string;
+  melee: string;
+  meleeTh: string;
+  ability: string;
+  abilityTh: string;
+  cd: number;
+  color: number;
+  unlockKey: string;
+  unlockTh: string;
+  /* the character card in the game's own select screen, in English and in the
+   * runtime Thai translation, so the launch can click it either way */
+  labels: string[];
 };
 
-/* Menu labels in both the original English and the runtime Thai translation, so
- * the auto-start works whichever language the player is using. */
+/* The game's own roster (window.__CS / vg in the bundle). */
+const CHARACTERS: CharDef[] = [
+  {
+    id: "dell", name: "Dell Conagher", cls: "ENGINEER", clsTh: "วิศวกร",
+    hp: 100, stam: 100, speed: 1.0, start: "shotgun", startTh: "ลูกซอง", melee: "wrench", meleeTh: "ประแจ",
+    ability: "ENGINEERING", abilityTh: "วางป้อมปืน 40 วิ · ซ่อมถูกลง", cd: 45,
+    color: 12073019, unlockKey: "free", unlockTh: "", labels: ["DELL CONLAGHER"],
+  },
+  {
+    id: "ludwig", name: "Dr. Ludwig", cls: "MEDIC", clsTh: "แพทย์",
+    hp: 90, stam: 95, speed: 1.0, start: "smg", startTh: "เอสเอ็มจี", melee: "scalpel", meleeTh: "มีดผ่าตัด",
+    ability: "FIELD MEDICINE", abilityTh: "ฮีล 40 HP ให้ตัวเองและเพื่อนรอบตัว", cd: 28,
+    color: 15658734, unlockKey: "free", unlockTh: "", labels: ["DR. LUDWIG", "LUDWIG"],
+  },
+  {
+    id: "mundy", name: "Mundy", cls: "SNIPER", clsTh: "มือสไนเปอร์",
+    hp: 85, stam: 100, speed: 1.02, start: "rifle", startTh: "ไรเฟิล", melee: "kukri", meleeTh: "มีดกูครี",
+    ability: "MARKED SHOT", abilityTh: "นัดต่อไปแรง x4 ทะลุศัตรู", cd: 20,
+    color: 8022586, unlockKey: "free", unlockTh: "", labels: ["MUNDY"],
+  },
+  {
+    id: "pyro", name: "Pyro", cls: "PYRO", clsTh: "ไพโร",
+    hp: 100, stam: 105, speed: 1.02, start: "shotgun", startTh: "ลูกซอง", melee: "axe", meleeTh: "ขวาน",
+    ability: "FLAME BURST", abilityTh: "พ่นไฟเป็นกรวย · เผาศัตรู", cd: 18,
+    color: 13391138, unlockKey: "wave3", unlockTh: "ถึงคลื่น 3 ในโหมดใดก็ได้", labels: ["PYRO", "ไพโร"],
+  },
+  {
+    id: "tavish", name: "Tavish", cls: "DEMOMAN", clsTh: "นักระเบิด",
+    hp: 105, stam: 90, speed: 0.98, start: "pistol", startTh: "ปืนพก", melee: "bottle", meleeTh: "ขวด",
+    ability: "STICKY BOMB", abilityTh: "ปาระเบิดแปะ แตกใน 1.5 วิ", cd: 14,
+    color: 6965802, unlockKey: "kills60", unlockTh: "ฆ่าศัตรูรวม 60 ตัว", labels: ["TAVISH"],
+  },
+  {
+    id: "mikhail", name: "Mikhail", cls: "HEAVY", clsTh: "พลหนัก",
+    hp: 160, stam: 85, speed: 0.9, start: "smg", startTh: "เอสเอ็มจี", melee: "fists", meleeTh: "หมัด",
+    ability: "IRON RESOLVE", abilityTh: "ลดดาเมจ 60% นาน 8 วิ", cd: 30,
+    color: 11154227, unlockKey: "wave5", unlockTh: "ถึงคลื่น 5 ในโหมดใดก็ได้", labels: ["MIKHAIL"],
+  },
+  {
+    id: "spy", name: "Spy", cls: "SPY", clsTh: "สายลับ",
+    hp: 80, stam: 100, speed: 1.05, start: "pistol", startTh: "ปืนพก", melee: "knife", meleeTh: "มีด",
+    ability: "CLOAK", abilityTh: "ล่องหน 6 วิ · ศัตรูมองไม่เห็น", cd: 26,
+    color: 2236979, unlockKey: "boss1", unlockTh: "ฆ่าบอสให้ได้ 1 ตัว", labels: ["SPY", "สายลับ"],
+  },
+  {
+    id: "jeremy", name: "Jeremy", cls: "SCOUT", clsTh: "หน่วยสอดแนม",
+    hp: 85, stam: 130, speed: 1.1, start: "shotgun", startTh: "ลูกซอง", melee: "bat", meleeTh: "ไม้เบสบอล",
+    ability: "ADRENALINE", abilityTh: "เร็ว x1.5 Stamina ไม่จำกัด 6 วิ", cd: 22,
+    color: 12070960, unlockKey: "kills150", unlockTh: "ฆ่าศัตรูรวม 150 ตัว", labels: ["JEREMY"],
+  },
+  {
+    id: "jane", name: "Jane Doe", cls: "SOLDIER", clsTh: "ทหาร",
+    hp: 115, stam: 95, speed: 0.98, start: "pistol", startTh: "ปืนพก", melee: "shovel", meleeTh: "พลั่ว",
+    ability: "BATTLE CRY", abilityTh: "คลื่นกระแทก + ดาเมจ 25% นาน 10 วิ", cd: 32,
+    color: 8930372, unlockKey: "wave8", unlockTh: "ถึงคลื่น 8 ในโหมดใดก็ได้", labels: ["JANE DOE", "JANE"],
+  },
+];
+
+const CHAR_BY_ID: Record<string, CharDef> = CHARACTERS.reduce((acc, c) => {
+  acc[c.id] = c;
+  return acc;
+}, {} as Record<string, CharDef>);
+
+function charOf(id: string): CharDef {
+  return CHAR_BY_ID[id] || CHARACTERS[0];
+}
+
+function hex(color: number): string {
+  return "#" + (color >>> 0).toString(16).padStart(6, "0");
+}
+
 const MODES = [
   {
     id: "story",
@@ -55,16 +135,18 @@ const MODES = [
     id: "endless",
     th: "ไม่สิ้นสุด",
     labels: ["ENDLESS SURVIVAL", "เอาชีวิตรอดไม่สิ้นสุด"],
-    desc: "คลื่นไม่มีวันจบ ศัตรูเก่งขึ้นเรื่อย ๆ",
+    desc: "คลื่นไม่จบ ศัตรูเก่งขึ้นเรื่อย ๆ",
   },
   {
     id: "nightmare",
     th: "ฝันร้าย",
     labels: ["NIGHTMARE MODE", "โหมดฝันร้าย"],
-    desc: "ของน้อย ศัตรูฉลาดและโหดกว่า",
+    desc: "โหดสุด ของน้อย ศัตรูฉลาด",
   },
 ];
 
+/* Menu labels in both the original English and the runtime Thai translation, so
+ * the auto-start works whichever language the player is using. */
 const CLICK = {
   play: ["PLAY", "เล่น"],
   back: ["BACK", "กลับ", "◀ BACK"],
@@ -74,7 +156,7 @@ const CLICK = {
 
 const FONT_LINK =
   '<link rel="preconnect" href="https://fonts.googleapis.com" />' +
-  '<link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600&display=swap" rel="stylesheet" />';
+  '<link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600;700&display=swap" rel="stylesheet" />';
 
 function buildDoc(): string {
   const dict = JSON.stringify(i18nDict).replace(/</g, "\\u003c");
@@ -123,8 +205,31 @@ function writeStored(key: string, value: string) {
   } catch (e) {}
 }
 
-function charLabel(id: string): string {
-  return CHARACTERS[id] || CHARACTERS.dell;
+/* The game keeps its unlocks and last chosen character in localStorage, and the
+ * iframe shares our origin — so the lobby knows what is unlocked, and can even
+ * pre-select the character the game's own screen will open on. */
+function readProfile(): { unlocked: string[]; lastChar: string } {
+  const fallback = { unlocked: ["dell", "ludwig", "mundy"], lastChar: "dell" };
+  try {
+    const raw = localStorage.getItem(PROFILE_KEY);
+    if (!raw) return fallback;
+    const p = JSON.parse(raw);
+    return {
+      unlocked: Array.isArray(p.unlocked) && p.unlocked.length ? p.unlocked : fallback.unlocked,
+      lastChar: typeof p.lastChar === "string" && p.lastChar ? p.lastChar : fallback.lastChar,
+    };
+  } catch (e) {
+    return fallback;
+  }
+}
+
+function writeLastChar(id: string) {
+  try {
+    const raw = localStorage.getItem(PROFILE_KEY);
+    const p = raw ? JSON.parse(raw) : {};
+    p.lastChar = id;
+    localStorage.setItem(PROFILE_KEY, JSON.stringify(p));
+  } catch (e) {}
 }
 
 export default function App() {
@@ -143,12 +248,14 @@ export default function App() {
   const [panelOpen, setPanelOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [hooksOk, setHooksOk] = useState(false);
-  const [screen, setScreen] = useState("unknown");
-  const [myChar, setMyChar] = useState("dell");
+  const [screen, setScreen] = useState("loading");
   const [ready, setReady] = useState(false);
   const [mode, setMode] = useState("story");
   const [countdown, setCountdown] = useState(0);
   const [selfId, setSelfId] = useState("");
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [profile, setProfile] = useState(() => readProfile());
+  const [myChar, setMyChar] = useState(() => readProfile().lastChar);
 
   const roomRef = useRef<any>(null);
   const trRef = useRef<any>(null);
@@ -159,20 +266,25 @@ export default function App() {
   const charRef = useRef<CharInfo | null>(null);
   const readyRef = useRef(false);
   const nameRef = useRef("");
-  const screenRef = useRef("unknown");
+  const screenRef = useRef("loading");
   const clickResolvers = useRef<Record<string, (v: { ok: boolean; screen: string }) => void>>({});
   const lineId = useRef(0);
   const logRef = useRef<HTMLDivElement>(null);
 
   nameRef.current = name.trim() || "ผู้รอดชีวิต";
   readyRef.current = ready;
+  screenRef.current = screen;
 
-  const inLobby = screen !== "playing";
+  /* the game's own menus double as the lobby room; "loading" is neither */
+  const inLobby =
+    screen === "main" || screen === "mode" || screen === "char" || screen === "panel";
+  const myCharDef = charOf(myChar);
   const hostId = useMemo(() => {
     const ids = [selfId, ...peers.map((p) => p.id)].filter(Boolean).sort();
     return ids[0] || "";
   }, [selfId, peers]);
   const iAmHost = !!selfId && hostId === selfId;
+  const everyoneReady = peers.length > 0 && peers.every((p) => p.ready) && ready;
 
   const postToGame = useCallback((msg: unknown) => {
     const w = frame.current?.contentWindow;
@@ -187,21 +299,16 @@ export default function App() {
     setPeers(Array.from(peersRef.current.values()).slice(0, MAX_PEERS_SHOWN));
   }, []);
 
-  const subFor = useCallback(
-    (p: Peer) => (p.ready ? "✔ พร้อม" : "⏳ ยังไม่พร้อม"),
-    []
-  );
-
   const upsertPeer = useCallback(
     (id: string, info?: Partial<Peer> | null) => {
       const cur = peersRef.current.get(id) || { id, name: "ผู้เล่น", charId: "dell", ready: false };
       const next = { ...cur, ...(info || {}) };
       peersRef.current.set(id, next);
       syncPeers();
-      postToGame({ t: "mp-sub", id, sub: subFor(next) });
+      postToGame({ t: "mp-sub", id, sub: next.ready ? "✔ พร้อม" : "⏳ ยังไม่พร้อม" });
       return next;
     },
-    [postToGame, subFor, syncPeers]
+    [postToGame, syncPeers]
   );
 
   const dropPeer = useCallback(
@@ -225,7 +332,6 @@ export default function App() {
       if (d.t === "mp-self") {
         if (d.char) {
           charRef.current = d.char as CharInfo;
-          setMyChar(d.char.id);
           if (pfRef.current && roomRef.current) {
             pfRef.current
               .set({
@@ -243,18 +349,12 @@ export default function App() {
         }
       } else if (d.t === "mp-ready") {
         setHooksOk(!!d.hooks);
-        if (d.screen) {
-          screenRef.current = d.screen;
-          setScreen(d.screen);
-        }
+        if (d.screen) setScreen(d.screen);
       } else if (d.t === "mp-screen") {
-        screenRef.current = d.screen;
         setScreen(d.screen);
+        if (d.screen === "playing") setCountdown(0);
       } else if (d.t === "mp-click-result") {
-        if (d.screen) {
-          screenRef.current = d.screen;
-          setScreen(d.screen);
-        }
+        if (d.screen) setScreen(d.screen);
         const r = d.req ? clickResolvers.current[d.req] : null;
         if (r) {
           delete clickResolvers.current[d.req];
@@ -268,6 +368,21 @@ export default function App() {
     return () => window.removeEventListener("message", onMessage);
   }, []);
 
+  /* --------------------------------------- lobby look: hide the game's menu */
+
+  useEffect(() => {
+    if (!room) return;
+    postToGame({ t: "mp-coop", on: true });
+    postToGame({ t: "mp-lobby", hide: inLobby });
+    if (inLobby) {
+      postToGame({
+        t: "mp-preview",
+        name: nameRef.current,
+        char: { id: myChar, color: myCharDef.color, weapon: myCharDef.start },
+      });
+    }
+  }, [inLobby, myChar, myCharDef.color, myCharDef.start, name, postToGame, room]);
+
   /* ---------------------------------------------- keep the iframe focused */
 
   useEffect(() => {
@@ -276,7 +391,6 @@ export default function App() {
       if (uiRef.current && t && uiRef.current.contains(t)) return;
       frame.current?.focus();
     };
-    focus(new MouseEvent("click"));
     window.addEventListener("click", focus);
     return () => window.removeEventListener("click", focus);
   }, []);
@@ -317,8 +431,9 @@ export default function App() {
   );
 
   const runStart = useCallback(
-    async (modeId: string) => {
+    async (modeId: string, charId: string) => {
       const m = MODES.find((x) => x.id === modeId) || MODES[0];
+      const c = charOf(charId);
       setBusy(true);
       const fail = (msg: string) => {
         setBusy(false);
@@ -330,7 +445,7 @@ export default function App() {
       /* step back to the main menu if we are inside a sub panel */
       for (let i = 0; i < 4; i++) {
         const s = screenRef.current;
-        if (s === "main" || s === "playing" || s === "unknown") break;
+        if (s === "main" || s === "playing" || s === "loading") break;
         await clickMenu(CLICK.back, "back" + i, 1800);
         await waitScreen(["main"], 1500);
       }
@@ -342,14 +457,17 @@ export default function App() {
 
       setHint("กำลังกด เล่น…");
       let r = await clickMenu(CLICK.play, "play");
-      if (!r.ok) return fail("หาปุ่ม “เล่น” ไม่เจอ — กดเอง: เล่น → โหมด → เลือกตัวละคร");
-      if (!(await waitScreen(["mode"], 3000)))
-        return fail("เมนูค้าง — กด เล่น แล้วเลือกโหมดเองนะ");
+      if (!r.ok) return fail("หาปุ่ม “เล่น” ไม่เจอ — กดเอง: เล่น → เลือกโหมด → เลือกตัวละคร");
+      if (!(await waitScreen(["mode"], 3000))) return fail("เมนูค้าง — กด เล่น แล้วเลือกโหมดเองนะ");
 
-      setHint("กำลังเลือกโหมด " + m.th + "…");
+      setHint("กำลังเลือกโหมด" + m.th + "…");
       r = await clickMenu(m.labels, "mode-" + m.id);
       if (!r.ok) return fail("หาปุ่มโหมด “" + m.th + "” ไม่เจอ — กดเลือกโหมดเอง");
       if (!(await waitScreen(["char"], 3000))) return fail("เลือกโหมดไม่ผ่าน — กดต่อเองนะ");
+
+      setHint("กำลังเลือก " + c.name + "…");
+      r = await clickMenu(c.labels, "char-" + c.id, 2000);
+      if (!r.ok) pushLine({ from: "", text: "เลือกตัวละครในเกมไม่เจอ — จะใช้ตัวที่เกมเลือกไว้", sys: true });
 
       setHint("กำลังเข้าเกม…");
       r = await clickMenu(CLICK.selectCharacter, "start", 3000);
@@ -359,7 +477,7 @@ export default function App() {
       setBusy(false);
       setCountdown(0);
       setHint(playing ? "เข้าเกมแล้ว 🎮 สู้ ๆ" : "กำลังโหลดเข้าเกม…");
-      pushLine({ from: "", text: "เข้าเกมโหมด" + m.th + "แล้ว", sys: true });
+      pushLine({ from: "", text: "เข้าเกมโหมด" + m.th + " · " + c.name, sys: true });
     },
     [clickMenu, pushLine, waitScreen]
   );
@@ -367,7 +485,7 @@ export default function App() {
   /* ------------------------------------------------------- ready / launch */
 
   const beginCountdown = useCallback(
-    (modeId: string) => {
+    (modeId: string, charId: string) => {
       let n = 3;
       setCountdown(n);
       const iv = setInterval(() => {
@@ -375,7 +493,7 @@ export default function App() {
         setCountdown(n);
         if (n <= 0) {
           clearInterval(iv);
-          runStart(modeId);
+          runStart(modeId, charId);
         }
       }, 800);
     },
@@ -396,10 +514,13 @@ export default function App() {
     goActionRef.current = null;
     peersRef.current.clear();
     syncPeers();
+    postToGame({ t: "mp-coop", on: false });
     postToGame({ t: "mp-disable" });
     setRoom(null);
     setReady(false);
     setSelfId("");
+    setCountdown(0);
+    setPickerOpen(false);
     setStatus("ออกห้องแล้ว");
     setHint("");
     pushLine({ from: "", text: "ออกจากห้องแล้ว", sys: true });
@@ -418,6 +539,7 @@ export default function App() {
       writeStored("djtr_mp_name", nm);
       setName(nm);
 
+      const chosen = charOf(myChar);
       setBusy(true);
       setStatus("กำลังเชื่อมต่อ…");
       try {
@@ -430,13 +552,13 @@ export default function App() {
         const tr = r.makeUserState<any>("t", null);
         const pf = r.makeUserState<any>("p", {
           name: nm,
-          charId: "dell",
-          color: 0,
-          weapon: null,
+          charId: chosen.id,
+          color: chosen.color,
+          weapon: chosen.start,
           ready: false,
         });
         const ch = r.makeAction<string>("c");
-        const go = r.makeAction<{ mode: string; at: number }>("go");
+        const go = r.makeAction<{ mode: string; char: string }>("go");
         trRef.current = tr;
         pfRef.current = pf;
         chatActionRef.current = ch;
@@ -483,8 +605,9 @@ export default function App() {
 
         go.onMessage((data: any, ctx: any) => {
           const modeId = (data && data.mode) || "story";
+          const charId = (data && data.char) || "dell";
           pushLine({ from: "", text: peerName(ctx.userId) + " สั่งเริ่มเกม", sys: true });
-          beginCountdown(modeId);
+          beginCountdown(modeId, charId);
         });
 
         r.onUserJoin(({ userId }: any) => {
@@ -510,15 +633,16 @@ export default function App() {
 
         await pf.set({
           name: nm,
-          charId: charRef.current?.id || "dell",
-          color: charRef.current?.color || 0,
-          weapon: charRef.current?.weapon || null,
+          charId: chosen.id,
+          color: chosen.color,
+          weapon: chosen.start,
           ready: false,
         });
 
         setRoom(roomCode);
         setCodeInput(roomCode);
         setReady(false);
+        setPanelOpen(false);
         setStatus("ออนไลน์อยู่ · ห้อง " + roomCode);
         postToGame({ t: "mp-init" });
         pushLine({ from: "", text: "เข้าห้อง " + roomCode + " แล้ว — ส่งรหัสนี้ให้เพื่อน", sys: true });
@@ -529,26 +653,54 @@ export default function App() {
         setBusy(false);
       }
     },
-    [busy, dropPeer, peerName, postToGame, pushLine, upsertPeer]
+    [beginCountdown, busy, dropPeer, myChar, peerName, postToGame, pushLine, upsertPeer]
   );
 
   const toggleReady = useCallback(() => {
     const next = !ready;
     setReady(next);
     readyRef.current = next;
+    const c = charOf(myChar);
     if (pfRef.current) {
       pfRef.current
         .set({
           name: nameRef.current,
-          charId: charRef.current?.id || "dell",
-          color: charRef.current?.color || 0,
-          weapon: charRef.current?.weapon || null,
+          charId: c.id,
+          color: c.color,
+          weapon: c.start,
           ready: next,
         })
         .catch(() => {});
     }
     pushLine({ from: "", text: next ? "คุณกดพร้อมแล้ว" : "คุณยกเลิกพร้อม", sys: true });
-  }, [pushLine, ready]);
+  }, [myChar, pushLine, ready]);
+
+  const pickCharacter = useCallback(
+    (id: string) => {
+      const c = charOf(id);
+      setMyChar(id);
+      writeLastChar(id);
+      setPickerOpen(false);
+      const pf = pfRef.current;
+      if (pf) {
+        pf.set({
+          name: nameRef.current,
+          charId: c.id,
+          color: c.color,
+          weapon: c.start,
+          ready: readyRef.current,
+        }).catch(() => {});
+      }
+      postToGame({
+        t: "mp-preview",
+        name: nameRef.current,
+        char: { id: c.id, color: c.color, weapon: c.start },
+      });
+      pushLine({ from: "", text: "คุณเลือก " + c.name + " (" + c.clsTh + ")", sys: true });
+      setHint("");
+    },
+    [postToGame, pushLine]
+  );
 
   const hostStart = useCallback(() => {
     if (!iAmHost || busy) return;
@@ -559,24 +711,12 @@ export default function App() {
     }
     if (goActionRef.current) {
       try {
-        const res = goActionRef.current.send({ mode, at: Date.now() });
+        const res = goActionRef.current.send({ mode, char: myChar });
         if (res && typeof res.catch === "function") res.catch(() => {});
       } catch (e) {}
     }
-    beginCountdown(mode);
-  }, [beginCountdown, busy, iAmHost, mode, peers]);
-
-  const changeCharacter = useCallback(async () => {
-    setBusy(true);
-    setHint("กำลังเปิดเมนูตัวละคร…");
-    const r = await clickMenu(CLICK.character, "char", 2500);
-    setBusy(false);
-    if (!r.ok) {
-      setHint("เปิดเมนูตัวละครไม่ได้ — กดปุ่ม “ตัวละคร” ในเกมเอง");
-      return;
-    }
-    setHint("เลือกตัวละครในเกม แล้วกด “กลับ” เพื่อกลับมาที่ล็อบบี้");
-  }, [clickMenu]);
+    beginCountdown(mode, myChar);
+  }, [beginCountdown, busy, iAmHost, mode, myChar, peers]);
 
   const sendChat = useCallback(() => {
     const text = draft.trim();
@@ -595,7 +735,7 @@ export default function App() {
     if (!room) return;
     try {
       await navigator.clipboard.writeText(room);
-      setStatus("คัดลอกรหัสห้องแล้ว");
+      setStatus("คัดลอกรหัสห้องแล้ว — ส่งให้เพื่อนได้เลย");
     } catch (e) {
       setStatus("คัดลอกไม่ได้ — จำรหัสห้อง " + room);
     }
@@ -604,20 +744,22 @@ export default function App() {
   /* ------------------------------------------------------------- rendering */
 
   const onlineCount = peers.length + (room ? 1 : 0);
-  const everyoneReady = peers.length > 0 && peers.every((p) => p.ready);
+  const showLobby = !!room && inLobby;
   const buttonLabel = room
     ? countdown > 0
       ? `🚀 เข้าเกมใน ${countdown}…`
       : inLobby
-        ? `🟢 ล็อบบี้ ${room} · ${onlineCount} คน`
+        ? `🏕 ล็อบบี้ ${room} · ${onlineCount} คน`
         : `🟢 ${room} · ${onlineCount} คน`
     : "🌐 เล่นออนไลน์";
+
+  const unlocked = profile.unlocked;
 
   return (
     <>
       <style>{`
-        .mp-ui{position:fixed;right:12px;bottom:12px;z-index:2147483000;
-          font-family:'Kanit','Noto Sans Thai',sans-serif;color:#e8e2e2}
+        .mp-ui,.lb-root{font-family:'Kanit','Noto Sans Thai',sans-serif;color:#e8e2e2}
+        .mp-ui{position:fixed;right:12px;bottom:12px;z-index:2147483000}
         .mp-btn{pointer-events:auto;cursor:pointer;border:1px solid rgba(226,59,59,.6);
           background:rgba(12,8,8,.86);color:#ffd9d9;border-radius:4px;padding:7px 13px;
           font:600 13px/1.3 'Kanit',sans-serif;letter-spacing:.04em;
@@ -650,28 +792,7 @@ export default function App() {
         .mp-go.ok:hover{background:rgba(30,140,78,.75)}
         .mp-go:disabled{opacity:.4;cursor:default}
         .mp-st{font:400 11.5px/1.5 'Kanit',sans-serif;color:#e2b9b9;min-height:17px}
-        .mp-hint{font:400 11.5px/1.5 'Kanit',sans-serif;color:#ffd9a8;min-height:0}
-        .mp-code{display:flex;align-items:center;gap:8px;background:rgba(226,59,59,.13);
-          border:1px dashed rgba(226,59,59,.55);border-radius:4px;padding:6px 9px}
-        .mp-code b{font:600 18px/1 'Kanit',monospace;letter-spacing:.16em;color:#ffdede}
-        .mp-pl{display:flex;flex-direction:column;gap:4px}
-        .mp-p{display:flex;align-items:center;gap:7px;background:rgba(255,255,255,.05);
-          border:1px solid rgba(255,255,255,.12);border-radius:4px;padding:4px 8px}
-        .mp-p i{width:7px;height:7px;border-radius:50%;background:#4fd07a;box-shadow:0 0 6px #4fd07a;flex:0 0 auto}
-        .mp-p i.wait{background:#c9a227;box-shadow:0 0 6px #c9a227}
-        .mp-p .nm{font:500 12.5px/1.3 'Kanit',sans-serif;color:#f4eeee;flex:1 1 auto;
-          overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-        .mp-p .ch{font:300 10.5px/1.3 'Kanit',sans-serif;color:#a99c9c;flex:0 1 auto;
-          overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:44%}
-        .mp-p .bd{font:500 9.5px/1.6 'Kanit',sans-serif;color:#ffd9a8;border:1px solid rgba(255,217,168,.4);
-          border-radius:99px;padding:0 6px;flex:0 0 auto}
-        .mp-modes{display:flex;gap:5px}
-        .mp-mode{flex:1;cursor:pointer;border:1px solid rgba(255,255,255,.18);border-radius:3px;
-          background:rgba(255,255,255,.05);color:#ddd2d2;padding:5px 4px;text-align:center;
-          font:500 11.5px/1.35 'Kanit',sans-serif}
-        .mp-mode:hover{background:rgba(255,255,255,.12)}
-        .mp-mode.on{background:rgba(150,25,25,.6);border-color:rgba(255,120,120,.7);color:#fff}
-        .mp-mode small{display:block;font:300 9.5px/1.3 'Kanit',sans-serif;opacity:.75}
+        .mp-hint{font:400 11.5px/1.5 'Kanit',sans-serif;color:#ffd9a8}
         .mp-log{height:96px;overflow-y:auto;background:rgba(0,0,0,.42);
           border:1px solid rgba(255,255,255,.1);border-radius:3px;padding:6px 8px;
           display:flex;flex-direction:column;gap:3px}
@@ -684,9 +805,93 @@ export default function App() {
         .mp-dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;
           background:#4fd07a;box-shadow:0 0 7px #4fd07a}
         .mp-dot.off{background:#7a6a6a;box-shadow:none}
-        @media (max-width:520px){
-          .mp-ui{right:8px;bottom:44px;left:8px}
-          .mp-panel{width:100%}
+
+        /* ---------------------------------------------------- lobby screen */
+        .lb-root{position:fixed;inset:0;z-index:2147482000;pointer-events:none;
+          background:linear-gradient(90deg,rgba(6,3,3,.94) 0%,rgba(6,3,3,.72) 22%,
+            rgba(6,3,3,.06) 45%,rgba(6,3,3,.06) 55%,rgba(6,3,3,.72) 78%,rgba(6,3,3,.94) 100%)}
+        .lb-root::after{content:"";position:absolute;left:0;right:0;bottom:0;height:34%;
+          background:linear-gradient(0deg,rgba(6,3,3,.9),transparent);pointer-events:none}
+        .lb-top{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:10px;
+          padding:10px 14px;background:linear-gradient(180deg,rgba(8,4,4,.95),rgba(8,4,4,.35));
+          border-bottom:1px solid rgba(226,59,59,.35);pointer-events:auto;flex-wrap:wrap}
+        .lb-title{font:600 15px/1.2 'Kanit',sans-serif;letter-spacing:.14em;color:#ffdede}
+        .lb-code{font:600 20px/1 'Kanit',monospace;letter-spacing:.18em;color:#fff;
+          background:rgba(226,59,59,.2);border:1px dashed rgba(226,59,59,.6);border-radius:4px;padding:4px 10px}
+        .lb-left{position:absolute;left:14px;bottom:14px;width:min(330px,44vw);
+          display:flex;flex-direction:column;gap:9px;pointer-events:auto}
+        .lb-right{position:absolute;right:14px;bottom:14px;width:min(330px,44vw);
+          display:flex;flex-direction:column;gap:9px;pointer-events:auto;align-items:stretch}
+        .lb-card{background:rgba(9,6,6,.9);border:1px solid rgba(226,59,59,.4);border-radius:6px;
+          padding:10px 12px;box-shadow:0 8px 30px rgba(0,0,0,.7)}
+        .lb-h{font:600 11px/1.4 'Kanit',sans-serif;letter-spacing:.16em;color:#e0a3a3;margin-bottom:6px}
+        .lb-char{display:flex;gap:10px;align-items:center}
+        .lb-av{width:52px;height:52px;border-radius:50%;flex:0 0 auto;display:flex;align-items:center;
+          justify-content:center;font:600 22px/1 'Kanit',sans-serif;color:#1a0d0d;border:2px solid rgba(255,255,255,.28)}
+        .lb-cname{font:600 15px/1.25 'Kanit',sans-serif;color:#fff;letter-spacing:.03em}
+        .lb-ccls{font:400 11.5px/1.35 'Kanit',sans-serif;color:#d8b9b9;letter-spacing:.08em}
+        .lb-stats{display:flex;flex-direction:column;gap:4px;margin-top:8px}
+        .lb-bar{display:flex;align-items:center;gap:6px;font:400 10.5px/1 'Kanit',sans-serif;color:#b9a9a9}
+        .lb-bar span{width:52px;flex:0 0 auto}
+        .lb-bar i{display:block;height:6px;border-radius:3px;background:linear-gradient(90deg,#c0392b,#e07b53)}
+        .lb-bar u{flex:1;height:6px;border-radius:3px;background:rgba(255,255,255,.1);text-decoration:none;overflow:hidden}
+        .lb-ab{margin-top:8px;font:300 11px/1.5 'Kanit',sans-serif;color:#c9bcbc;
+          border-top:1px solid rgba(255,255,255,.1);padding-top:6px}
+        .lb-ab b{color:#ffd9a8;font-weight:600}
+        .lb-pl{display:flex;flex-direction:column;gap:4px;max-height:26vh;overflow-y:auto}
+        .lb-p{display:flex;align-items:center;gap:7px;background:rgba(255,255,255,.05);
+          border:1px solid rgba(255,255,255,.12);border-radius:4px;padding:5px 8px}
+        .lb-p i{width:8px;height:8px;border-radius:50%;background:#4fd07a;box-shadow:0 0 7px #4fd07a;flex:0 0 auto}
+        .lb-p i.wait{background:#c9a227;box-shadow:0 0 7px #c9a227}
+        .lb-p .nm{font:500 12.5px/1.3 'Kanit',sans-serif;color:#f4eeee;flex:1 1 auto;
+          overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+        .lb-p .ch{font:300 10.5px/1.3 'Kanit',sans-serif;color:#a99c9c;flex:0 1 auto;max-width:46%;
+          overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+        .lb-p .bd{font:500 9.5px/1.6 'Kanit',sans-serif;color:#ffd9a8;border:1px solid rgba(255,217,168,.4);
+          border-radius:99px;padding:0 6px;flex:0 0 auto}
+        .lb-modes{display:flex;gap:5px}
+        .lb-mode{flex:1;cursor:pointer;border:1px solid rgba(255,255,255,.18);border-radius:4px;
+          background:rgba(255,255,255,.05);color:#ddd2d2;padding:6px 4px;text-align:center;
+          font:500 12px/1.35 'Kanit',sans-serif}
+        .lb-mode:hover{background:rgba(255,255,255,.12)}
+        .lb-mode.on{background:rgba(150,25,25,.6);border-color:rgba(255,120,120,.7);color:#fff}
+        .lb-mode small{display:block;font:300 9.5px/1.35 'Kanit',sans-serif;opacity:.8}
+        .lb-big{cursor:pointer;border:1px solid rgba(226,59,59,.65);border-radius:5px;
+          background:linear-gradient(180deg,rgba(150,26,26,.75),rgba(90,14,14,.75));color:#fff;
+          padding:11px 12px;font:600 15px/1.3 'Kanit',sans-serif;letter-spacing:.05em;
+          box-shadow:0 4px 18px rgba(0,0,0,.6)}
+        .lb-big:hover{background:linear-gradient(180deg,rgba(190,34,34,.85),rgba(120,18,18,.85))}
+        .lb-big.green{border-color:rgba(80,220,140,.65);
+          background:linear-gradient(180deg,rgba(28,124,70,.8),rgba(16,80,44,.8))}
+        .lb-big.green:hover{background:linear-gradient(180deg,rgba(36,160,90,.9),rgba(20,100,56,.9))}
+        .lb-big:disabled{opacity:.42;cursor:default;filter:grayscale(.4)}
+        .lb-chat{max-height:22vh}
+        .lb-cd{position:absolute;left:50%;top:38%;transform:translate(-50%,-50%);text-align:center;
+          pointer-events:none;text-shadow:0 0 30px rgba(226,59,59,.9),0 4px 18px #000}
+        .lb-cd b{display:block;font:700 92px/1 'Kanit',sans-serif;color:#fff}
+        .lb-cd span{font:500 15px/1.6 'Kanit',sans-serif;letter-spacing:.2em;color:#ffd9d9}
+        .lb-pick{position:absolute;inset:0;background:rgba(4,2,2,.86);pointer-events:auto;
+          display:flex;align-items:center;justify-content:center;padding:16px;z-index:5}
+        .lb-pickin{width:min(880px,100%);max-height:92vh;overflow-y:auto;background:rgba(12,8,8,.97);
+          border:1px solid rgba(226,59,59,.5);border-radius:8px;padding:14px;box-shadow:0 12px 50px rgba(0,0,0,.85)}
+        .lb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;margin-top:8px}
+        .lb-c{cursor:pointer;text-align:left;border:1px solid rgba(255,255,255,.14);border-radius:5px;
+          background:rgba(255,255,255,.04);padding:8px 9px;display:flex;gap:8px;align-items:center;
+          font-family:inherit;color:#e8e2e2}
+        .lb-c:hover{background:rgba(255,255,255,.1);border-color:rgba(226,59,59,.6)}
+        .lb-c.on{background:rgba(150,25,25,.55);border-color:rgba(255,120,120,.75)}
+        .lb-c.locked{opacity:.45;cursor:not-allowed}
+        .lb-c .av{width:34px;height:34px;border-radius:50%;flex:0 0 auto;display:flex;align-items:center;
+          justify-content:center;font:600 15px/1 'Kanit',sans-serif;color:#1a0d0d;border:1px solid rgba(255,255,255,.25)}
+        .lb-c .nm{font:600 12.5px/1.3 'Kanit',sans-serif;color:#fff}
+        .lb-c .cl{font:300 10.5px/1.35 'Kanit',sans-serif;color:#c3b4b4}
+        .lb-c .lk{font:300 10px/1.35 'Kanit',sans-serif;color:#e0a3a3}
+        @media (max-width:860px){
+          .lb-root{background:linear-gradient(180deg,rgba(6,3,3,.9) 0%,rgba(6,3,3,.35) 30%,rgba(6,3,3,.9) 62%)}
+          .lb-left,.lb-right{position:static;width:auto;max-width:none}
+          .lb-root{overflow-y:auto;pointer-events:auto;display:flex;flex-direction:column;gap:9px;
+            padding:58px 10px 12px}
+          .lb-top{position:fixed}
         }
       `}</style>
 
@@ -707,11 +912,230 @@ export default function App() {
         }}
       />
 
-      <div className="mp-ui" ref={uiRef}>
+      {/* ------------------------------------------------------- lobby screen */}
+      {showLobby && (
+        <div className="lb-root">
+          <div className="lb-top">
+            <span className="lb-title">🏕 ล็อบบี้</span>
+            <span className="lb-code">{room}</span>
+            <button className="mp-go ghost" style={{ flex: "0 0 auto", padding: "4px 10px" }} onClick={copyCode}>
+              คัดลอก
+            </button>
+            <span className="mp-lb" style={{ color: "#d8c8c8" }}>
+              ส่งรหัสนี้ให้เพื่อน · {onlineCount} คนในห้อง
+            </span>
+            <span style={{ flex: 1 }} />
+            <span className="mp-lb">
+              <span className={"mp-dot" + (hooksOk ? "" : " off")} />
+              {status}
+            </span>
+            <button className="mp-go ghost" style={{ flex: "0 0 auto", padding: "4px 10px" }} disabled={busy} onClick={leave}>
+              ออกจากห้อง
+            </button>
+          </div>
+
+          <div className="lb-left">
+            <div className="lb-card">
+              <div className="lb-h">ตัวละครของคุณ</div>
+              <div className="lb-char">
+                <div className="lb-av" style={{ background: hex(myCharDef.color) }}>
+                  {myCharDef.name[0]}
+                </div>
+                <div>
+                  <div className="lb-cname">{myCharDef.name}</div>
+                  <div className="lb-ccls">
+                    {myCharDef.clsTh} · {myCharDef.cls}
+                  </div>
+                </div>
+              </div>
+              <div className="lb-stats">
+                {[
+                  ["พลังชีวิต", myCharDef.hp, 160],
+                  ["สตามิน่า", myCharDef.stam, 130],
+                  ["ความเร็ว", Math.round(myCharDef.speed * 100), 110],
+                ].map(([label, v, max]) => (
+                  <div className="lb-bar" key={String(label)}>
+                    <span>{label}</span>
+                    <u>
+                      <i style={{ width: Math.max(6, Math.min(100, (Number(v) / Number(max)) * 100)) + "%" }} />
+                    </u>
+                  </div>
+                ))}
+              </div>
+              <div className="lb-ab">
+                <b>{myCharDef.abilityTh}</b>
+                <br />
+                ปืนเริ่มต้น: {myCharDef.startTh} · ประชิด: {myCharDef.meleeTh} · คูลดาวน์ {myCharDef.cd} วิ
+              </div>
+              <button className="lb-big" style={{ width: "100%", marginTop: 9 }} onClick={() => setPickerOpen(true)}>
+                🎭 เปลี่ยนตัวละคร
+              </button>
+            </div>
+
+            <div className="lb-card lb-chat">
+              <div className="lb-h">แชทในห้อง</div>
+              <div className="mp-log" ref={logRef}>
+                {chat.length === 0 && <div className="mp-msg sys">ยังไม่มีข้อความ</div>}
+                {chat.map((c) =>
+                  c.sys ? (
+                    <div className="mp-msg sys" key={c.id}>
+                      · {c.text}
+                    </div>
+                  ) : (
+                    <div className={"mp-msg" + (c.mine ? " mine" : "")} key={c.id}>
+                      <u>{c.from}</u>
+                      {c.text}
+                    </div>
+                  )
+                )}
+              </div>
+              <div className="mp-row" style={{ marginTop: 6 }}>
+                <input
+                  className="mp-in"
+                  value={draft}
+                  maxLength={200}
+                  placeholder="พิมพ์ข้อความ…"
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") sendChat();
+                  }}
+                />
+                <button className="mp-go" style={{ flex: "0 0 auto" }} onClick={sendChat}>
+                  ส่ง
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="lb-right">
+            <div className="lb-card">
+              <div className="lb-h">ผู้เล่นในห้อง ({onlineCount})</div>
+              <div className="lb-pl">
+                <div className="lb-p">
+                  <i className={ready ? "" : "wait"} />
+                  <span className="nm">{nameRef.current} (คุณ)</span>
+                  <span className="ch">{myCharDef.name}</span>
+                  {iAmHost && <span className="bd">หัวหน้าห้อง</span>}
+                </div>
+                {peers.map((p) => (
+                  <div className="lb-p" key={p.id}>
+                    <i className={p.ready ? "" : "wait"} />
+                    <span className="nm">{p.name}</span>
+                    <span className="ch">{charOf(p.charId).name}</span>
+                    {p.id === hostId && <span className="bd">หัวหน้าห้อง</span>}
+                  </div>
+                ))}
+                {peers.length === 0 && (
+                  <div className="mp-lb" style={{ padding: "3px 2px" }}>
+                    ยังไม่มีใครเข้า — ส่งรหัสห้อง <b style={{ color: "#ffd9d9" }}>{room}</b> ให้เพื่อน
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="lb-card">
+              <div className="lb-h">{iAmHost ? "โหมดเกม (หัวหน้าห้องเลือก)" : "โหมดเกม (รอหัวหน้าห้อง)"}</div>
+              <div className="lb-modes">
+                {MODES.map((m) => (
+                  <button
+                    key={m.id}
+                    className={"lb-mode" + (mode === m.id ? " on" : "")}
+                    disabled={!iAmHost || busy}
+                    onClick={() => setMode(m.id)}
+                  >
+                    {m.th}
+                    <small>{m.desc}</small>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <button className={"lb-big" + (ready ? " green" : "")} disabled={busy} onClick={toggleReady}>
+              {ready ? "✔ พร้อมแล้ว (กดยกเลิก)" : "⏳ กดพร้อม"}
+            </button>
+
+            {iAmHost ? (
+              <button className="lb-big" disabled={busy || !everyoneReady || countdown > 0} onClick={hostStart}>
+                {countdown > 0
+                  ? `🚀 เข้าเกมใน ${countdown}…`
+                  : everyoneReady
+                    ? "▶ เริ่มเกม (ทุกคนพร้อมแล้ว)"
+                    : "▶ เริ่มเกม (รอเพื่อนกดพร้อม)"}
+              </button>
+            ) : (
+              <div className="lb-card" style={{ textAlign: "center" }}>
+                {countdown > 0 ? (
+                  <b style={{ color: "#ffd9d9", font: "600 15px/1.4 'Kanit'" }}>🚀 เข้าเกมใน {countdown}…</b>
+                ) : (
+                  <span className="mp-lb">รอหัวหน้าห้องกดเริ่มเกม…</span>
+                )}
+              </div>
+            )}
+
+            {hint && <div className="mp-hint">💬 {hint}</div>}
+            <div className="mp-lb" style={{ lineHeight: 1.6 }}>
+              ตัวละครของคุณและของเพื่อนยืนอยู่ในฉากข้างหลังนั่นเลย · เข้าเกมแล้วกด <b style={{ color: "#ffd9d9" }}>L</b>{" "}
+              เพื่อปล่อยเมาส์มาคุยได้โดยไม่หยุดเวลา
+            </div>
+          </div>
+
+          {countdown > 0 && (
+            <div className="lb-cd">
+              <b>{countdown}</b>
+              <span>กำลังเข้าเกม · โหมด{MODES.find((m) => m.id === mode)?.th || ""}</span>
+            </div>
+          )}
+
+          {pickerOpen && (
+            <div className="lb-pick" onClick={() => setPickerOpen(false)}>
+              <div className="lb-pickin" onClick={(e) => e.stopPropagation()}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <div className="lb-h" style={{ margin: 0, flex: 1 }}>
+                    เลือกตัวละคร — เลือก xong rồiกลับล็อบบี้เลย ไม่ต้องเข้าเกม
+                  </div>
+                  <button className="mp-go ghost" style={{ flex: "0 0 auto", padding: "4px 10px" }} onClick={() => setPickerOpen(false)}>
+                    ✕ ปิด
+                  </button>
+                </div>
+                <div className="lb-grid">
+                  {CHARACTERS.map((c) => {
+                    const locked = c.unlockKey !== "free" && unlocked.indexOf(c.id) < 0;
+                    return (
+                      <button
+                        key={c.id}
+                        className={"lb-c" + (myChar === c.id ? " on" : "") + (locked ? " locked" : "")}
+                        disabled={locked}
+                        onClick={() => !locked && pickCharacter(c.id)}
+                      >
+                        <span className="av" style={{ background: locked ? "#222" : hex(c.color) }}>
+                          {locked ? "🔒" : c.name[0]}
+                        </span>
+                        <span>
+                          <span className="nm">{locked ? "ล็อก" : c.name}</span>
+                          <span className="cl">
+                            {c.clsTh} · HP {c.hp} · {c.startTh}
+                          </span>
+                          {locked && <span className="lk">ปลดล็อก: {c.unlockTh}</span>}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="mp-note" style={{ marginTop: 10 }}>
+                  ตัวละครที่ล็อกต้องปลดในเกมก่อน (เซฟเดียวกัน) — พอปลดแล้วกลับมาเลือกที่นี่ได้เลย
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ------------------------------------------- in-game / join controls */}
+      <div className="mp-ui" ref={uiRef} style={{ display: showLobby ? "none" : "block" }}>
         {panelOpen && (
           <div className="mp-panel">
             <div className="mp-hd">
-              <b>{room ? (inLobby ? "🏕 ล็อบบี้ห้อง" : "🌐 ในเกม") : "🌐 เล่นออนไลน์"}</b>
+              <b>{room ? "🌐 ในเกมกับเพื่อน" : "🌐 เล่นออนไลน์"}</b>
               <button className="mp-btn" style={{ padding: "2px 8px" }} onClick={() => setPanelOpen(false)}>
                 ✕
               </button>
@@ -756,102 +1180,35 @@ export default function App() {
                     {status}
                   </div>
                   <div className="mp-note">
-                    สร้างห้องแล้วส่งรหัสให้เพื่อน — เข้าห้องแล้วจะเจอกันที่<strong style={{ color: "#d9c9c9" }}>ล็อบบี้</strong>
-                    (หน้าจอเมนูเกมนั่นเอง) เห็นตัวละครของกันและกัน เลือกตัวละคร กดพร้อม
-                    แล้วหัวหน้าห้องกดเริ่มเกม ทุกคนจะเข้าด่านพร้อมกัน
+                    เข้าห้องแล้วจะเจอกันที่<strong style={{ color: "#d9c9c9" }}>ล็อบบี้</strong>:
+                    เห็นตัวละครกัน เลือกตัว กดพร้อม แล้วหัวหน้าห้องกดเริ่มเกม ทุกคนเข้าด่านพร้อมกัน
                   </div>
                 </>
               ) : (
                 <>
-                  <div className="mp-code">
-                    <span className="mp-lb" style={{ color: "#e8c9c9" }}>
-                      รหัสห้อง
-                    </span>
-                    <b>{room}</b>
-                    <button className="mp-go ghost" style={{ flex: "0 0 auto", padding: "3px 9px" }} onClick={copyCode}>
+                  <div className="mp-lb">
+                    ในห้อง {onlineCount} คน · ห้อง <b style={{ color: "#ffd9d9" }}>{room}</b>{" "}
+                    <button className="mp-go ghost" style={{ padding: "1px 7px", fontSize: 11 }} onClick={copyCode}>
                       คัดลอก
                     </button>
                   </div>
-
-                  <div>
-                    <div className="mp-lb">
-                      ในห้อง ({onlineCount} คน)
-                      {inLobby ? " · ล็อบบี้" : " · กำลังเล่น"}
+                  <div className="lb-pl">
+                    <div className="lb-p">
+                      <i className={ready ? "" : "wait"} />
+                      <span className="nm">{nameRef.current} (คุณ)</span>
+                      <span className="ch">{myCharDef.name}</span>
                     </div>
-                    <div className="mp-pl">
-                      <div className="mp-p">
-                        <i className={ready ? "" : "wait"} />
-                        <span className="nm">{nameRef.current} (คุณ)</span>
-                        <span className="ch">{charLabel(myChar)}</span>
-                        {iAmHost && <span className="bd">หัวหน้าห้อง</span>}
+                    {peers.map((p) => (
+                      <div className="lb-p" key={p.id}>
+                        <i className={p.ready ? "" : "wait"} />
+                        <span className="nm">{p.name}</span>
+                        <span className="ch">{charOf(p.charId).name}</span>
                       </div>
-                      {peers.map((p) => (
-                        <div className="mp-p" key={p.id}>
-                          <i className={p.ready ? "" : "wait"} />
-                          <span className="nm">{p.name}</span>
-                          <span className="ch">{charLabel(p.charId)}</span>
-                          {p.id === hostId && <span className="bd">หัวหน้าห้อง</span>}
-                        </div>
-                      ))}
-                      {peers.length === 0 && (
-                        <div className="mp-lb" style={{ padding: "2px 2px" }}>
-                          ยังไม่มีใครเข้า — ส่งรหัสห้องให้เพื่อนก่อน
-                        </div>
-                      )}
-                    </div>
+                    ))}
                   </div>
-
-                  {inLobby && (
-                    <>
-                      <div className="mp-row">
-                        <button className={"mp-go big" + (ready ? " ok" : "")} disabled={busy} onClick={toggleReady}>
-                          {ready ? "✔ พร้อมแล้ว (กดยกเลิก)" : "⏳ กดพร้อม"}
-                        </button>
-                        <button className="mp-go ghost" style={{ flex: "0 0 auto" }} disabled={busy} onClick={changeCharacter}>
-                          เปลี่ยนตัวละคร
-                        </button>
-                      </div>
-
-                      <div>
-                        <div className="mp-lb">โหมดเกม {iAmHost ? "(หัวหน้าห้องเลือก)" : "(รอหัวหน้าห้องเลือก)"}</div>
-                        <div className="mp-modes">
-                          {MODES.map((m) => (
-                            <button
-                              key={m.id}
-                              className={"mp-mode" + (mode === m.id ? " on" : "")}
-                              disabled={!iAmHost || busy}
-                              onClick={() => setMode(m.id)}
-                            >
-                              {m.th}
-                              <small>{m.desc}</small>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      {iAmHost ? (
-                        <button
-                          className="mp-go big"
-                          disabled={busy || !everyoneReady || countdown > 0}
-                          onClick={hostStart}
-                        >
-                          {countdown > 0
-                            ? `🚀 เข้าเกมใน ${countdown}…`
-                            : everyoneReady
-                              ? "▶ เริ่มเกม (ทุกคนพร้อมแล้ว)"
-                              : "▶ เริ่มเกม (รอเพื่อนกดพร้อม)"}
-                        </button>
-                      ) : (
-                        <div className="mp-st">
-                          {countdown > 0 ? `🚀 เข้าเกมใน ${countdown}…` : "รอหัวหน้าห้องกดเริ่มเกม…"}
-                        </div>
-                      )}
-                    </>
-                  )}
-
                   <div>
-                    <div className="mp-lb">แชท (กด ESC หรือ L ในเกมเพื่อปล่อยเมาส์ก่อนพิมพ์)</div>
-                    <div className="mp-log" ref={logRef}>
+                    <div className="mp-lb">แชท (กด L ในเกมเพื่อปล่อยเมาส์ — เวลาไม่หยุด)</div>
+                    <div className="mp-log" style={{ height: 84 }}>
                       {chat.length === 0 && <div className="mp-msg sys">ยังไม่มีข้อความ</div>}
                       {chat.map((c) =>
                         c.sys ? (
@@ -882,22 +1239,19 @@ export default function App() {
                       </button>
                     </div>
                   </div>
-
                   {hint && <div className="mp-hint">💬 {hint}</div>}
                   <div className="mp-st">
                     <span className="mp-dot" />
                     {status}
                   </div>
-
                   <div className="mp-row">
                     <button className="mp-go ghost" disabled={busy} onClick={leave}>
                       ออกจากห้อง
                     </button>
                   </div>
-
                   <div className="mp-note">
-                    ซิงก์ผู้เล่นแบบเรียลไทม์ผ่าน WebRTC (ไม่ผ่านเซิร์ฟเวอร์) —
-                    แต่ศัตรู ความเสียหาย และไอเทมยังเป็นเรื่องของโลกแต่ละคนอยู่
+                    ซิงก์ผู้เล่นเรียลไทม์ผ่าน WebRTC — ศัตรู/ของ/คลื่นยังเป็นคนละโลก
+                    (ดู <code>docs/co-op-shared-world-spec.md</code>)
                   </div>
                 </>
               )}
