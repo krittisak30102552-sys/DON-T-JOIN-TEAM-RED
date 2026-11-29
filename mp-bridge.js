@@ -9,6 +9,11 @@
  * broadcasts that transform + animation state to the parent window, and renders
  * remote players as real game characters inside the same scene.
  *
+ * It also doubles as the lobby: while the game sits in its menus, remote players
+ * are parked next to the local player's character instead of being driven by
+ * network positions, and the parent can ask us to click menu buttons so the whole
+ * room can start a run together.
+ *
  * Everything is defensive: if a hook is missing or throws, the game keeps playing
  * exactly as it did before. */
 (function () {
@@ -21,6 +26,8 @@
   var TAG_RISE = 2.05; /* metres above a rig's origin for its name tag */
   var STALE_MS = 12000; /* drop remotes that stopped sending */
   var SNAP_METRES = 6; /* beyond this gap a correction is a teleport, not a move */
+  var SCREEN_MS = 200; /* how often to re-check which menu screen is up */
+  var LOBBY_GAP = 1.5; /* metres between parked avatars in the lobby */
 
   var enabled = false;
   var wrapped = false;
@@ -37,8 +44,31 @@
   var lastSend = 0;
   var lastCharSig = "";
   var lastPrune = 0;
+  var lastScreenCheck = 0;
+  var screen = "unknown";
   var clock = 0;
   var prevNow = 0;
+
+  /* idle pose for avatars parked in the lobby — mirrors the game's own
+   * rigState defaults so nothing twitches or holds a gun in the menu */
+  var IDLE = {
+    speed: 0,
+    grounded: true,
+    aim: 0,
+    pitch: 0,
+    twoHand: false,
+    crouch: false,
+    attack: -1,
+    melee: false,
+    hurt: 0,
+    dead: -1,
+    t: 0,
+    holdGun: false,
+    reload: -1,
+    interact: -1,
+    talk: 0,
+    pose: null
+  };
 
   /* ------------------------------------------------------------------ utils */
 
@@ -57,6 +87,13 @@
     while (a > Math.PI) a -= Math.PI * 2;
     while (a < -Math.PI) a += Math.PI * 2;
     return a;
+  }
+
+  function norm(s) {
+    return String(s == null ? "" : s)
+      .replace(/\s+/g, " ")
+      .trim()
+      .toUpperCase();
   }
 
   /* ------------------------------------------------------------- game hooks */
@@ -94,7 +131,7 @@
 
   /* Which rig is the local player? In third person the camera always sits a few
    * metres from the player body, so the rig with the smallest smoothed distance
-   * to the camera is the player. Menu/preview rigs are excluded above. */
+   * to the camera is the player. Menu previews and remote avatars are excluded. */
   function pickSelf() {
     var best = null;
     var bestScore = Infinity;
@@ -121,6 +158,91 @@
     if (scores.size > 96) scores.clear();
     return best;
   }
+
+  /* ------------------------------------------------------- menu / screen map */
+
+  function detectScreen() {
+    try {
+      if (document.querySelector(".cs-root")) return "char";
+      if (document.querySelector(".mm-list")) return "main";
+      var ca = document.querySelector(".ca-root");
+      if (ca) {
+        var t = ca.querySelector(".ca-title");
+        var label = norm(t && t.textContent);
+        if (label.indexOf("SELECT MODE") >= 0 || label.indexOf("เลือกโหมด") >= 0) return "mode";
+        return "panel";
+      }
+      return "playing";
+    } catch (e) {
+      return "playing";
+    }
+  }
+
+  function isLobby() {
+    return screen === "main" || screen === "mode" || screen === "char" || screen === "panel";
+  }
+
+  function checkScreen(now) {
+    if (now - lastScreenCheck < SCREEN_MS) return;
+    lastScreenCheck = now;
+    var next = detectScreen();
+    if (next !== screen) {
+      screen = next;
+      post({ t: "mp-screen", screen: screen });
+    }
+  }
+
+  /* Click a menu button by its visible label. Labels are matched against both
+   * the English source text and whatever the runtime translator turned it into,
+   * and the most specific match wins (a mode card, not the grid holding all
+   * three). React 19 listens at the root, so a bubbling native click works. */
+  function clickByLabels(labels) {
+    var wanted = [];
+    for (var i = 0; i < labels.length; i++) {
+      var n = norm(labels[i]);
+      if (n) wanted.push(n);
+    }
+    if (!wanted.length) return null;
+
+    var nodes;
+    try {
+      nodes = document.querySelectorAll("button, [role='button']");
+    } catch (e) {
+      return null;
+    }
+
+    var best = null;
+    var bestLen = Infinity;
+    for (var k = 0; k < nodes.length; k++) {
+      var el = nodes[k];
+      try {
+        if (!el.getClientRects().length) continue; /* not rendered / hidden */
+        if (el.disabled) continue;
+      } catch (e) {
+        continue;
+      }
+      var text = norm(el.textContent);
+      if (!text || text.length > 400) continue;
+      for (var w = 0; w < wanted.length; w++) {
+        if (text.indexOf(wanted[w]) >= 0) {
+          if (text.length < bestLen) {
+            bestLen = text.length;
+            best = el;
+          }
+          break;
+        }
+      }
+    }
+    if (!best) return null;
+    try {
+      best.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
+      return best;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /* --------------------------------------------------------- self broadcast */
 
   function sendSelf(now, self) {
     if (!self || !self.rig || !self.rig.root) return;
@@ -184,9 +306,11 @@
       "font:600 12px/1.25 'Kanit','Noto Sans Thai',sans-serif;color:#fff;" +
       "text-shadow:0 1px 3px #000,0 0 8px rgba(0,0,0,.9);padding:1px 7px;" +
       "background:rgba(10,6,6,.55);border:1px solid rgba(190,40,40,.55);border-radius:3px;" +
-      "letter-spacing:.02em;transition:opacity .2s}" +
+      "letter-spacing:.02em;transition:opacity .2s;text-align:center}" +
       ".mp-tag i{display:inline-block;width:6px;height:6px;border-radius:50%;" +
-      "background:#e23b3b;margin-right:5px;vertical-align:1px;box-shadow:0 0 6px #e23b3b}";
+      "background:#e23b3b;margin-right:5px;vertical-align:1px;box-shadow:0 0 6px #e23b3b}" +
+      ".mp-tag em{display:block;font:400 10px/1.3 'Kanit',sans-serif;font-style:normal;" +
+      "color:#ffd7a8;opacity:.9}";
     document.head.appendChild(styleEl);
   }
 
@@ -207,8 +331,10 @@
     var dot = document.createElement("i");
     var span = document.createElement("span");
     span.textContent = name || "ผู้เล่น";
+    var sub = document.createElement("em");
     el.appendChild(dot);
     el.appendChild(span);
+    el.appendChild(sub);
     el.style.display = "none";
     if (overlay) overlay.appendChild(el);
     return el;
@@ -216,7 +342,15 @@
 
   function setName(rec, name) {
     rec.name = name || "ผู้เล่น";
-    if (rec.tag && rec.tag.lastChild) rec.tag.lastChild.textContent = rec.name;
+    if (rec.tag && rec.tag.children[1]) rec.tag.children[1].textContent = rec.name;
+  }
+
+  function setSub(rec, sub) {
+    rec.sub = sub || "";
+    if (rec.tag && rec.tag.children[2]) {
+      rec.tag.children[2].textContent = rec.sub;
+      rec.tag.children[2].style.display = rec.sub ? "block" : "none";
+    }
   }
 
   function applyChar(rec, ch) {
@@ -258,13 +392,16 @@
       id: id,
       rig: rig,
       name: (info && info.name) || "ผู้เล่น",
+      sub: (info && info.sub) || "",
       char: (info && info.char) || null,
       tx: null,
       tRy: 0,
       st: null,
+      glide: 0,
       tag: makeTag((info && info.name) || "ผู้เล่น"),
       seen: performance.now()
     };
+    setSub(rec, rec.sub);
     try {
       if (rec.char && rec.char.weapon) rig.setWeapon(rec.char.weapon);
     } catch (e) {}
@@ -296,12 +433,48 @@
     Array.from(remotes.keys()).forEach(removeRemote);
   }
 
+  /* Park the avatars beside the local player while everyone is still in the
+   * menus, so the main menu doubles as a 3D lobby. */
+  function lobbyPlace(rec, index) {
+    if (!selfRig || !selfRig.root || !cam) return false;
+    var sp = selfRig.root.position;
+    var rx = 1;
+    var rz = 0;
+    try {
+      var e = cam.matrixWorld.elements; /* column-major: first column = right */
+      rx = e[0];
+      rz = e[2];
+    } catch (err) {}
+    var len = Math.sqrt(rx * rx + rz * rz) || 1;
+    rx /= len;
+    rz /= len;
+
+    var side = index % 2 === 0 ? -1 : 1;
+    var slot = Math.floor(index / 2) + 1;
+    var dist = LOBBY_GAP * slot;
+
+    var p = rec.rig.root.position;
+    p.x = sp.x + rx * dist * side;
+    p.z = sp.z + rz * dist * side;
+    p.y = sp.y;
+    try {
+      rec.rig.root.rotation.y = Math.atan2(cam.position.x - p.x, cam.position.z - p.z);
+    } catch (err) {}
+    return true;
+  }
+
+  function orderedIds() {
+    return Array.from(remotes.keys()).sort();
+  }
+
   function updateRemotes(dt, now) {
     if (!scene || !cam) return;
     var kp = 1 - Math.exp(-POS_SMOOTH * dt);
     var kr = 1 - Math.exp(-YAW_SMOOTH * dt);
     var w = window.innerWidth;
     var h = window.innerHeight;
+    var lobby = isLobby();
+    var ids = lobby ? orderedIds() : null;
 
     remotes.forEach(function (rec) {
       var rig = rec.rig;
@@ -314,7 +487,15 @@
         } catch (e) {}
       }
 
-      if (rec.tx) {
+      var st;
+      if (lobby) {
+        var idx = ids ? ids.indexOf(rec.id) : 0;
+        if (idx < 0) idx = 0;
+        lobbyPlace(rec, idx);
+        st = {};
+        for (var q in IDLE) st[q] = IDLE[q];
+        rec.glide = 0;
+      } else if (rec.tx) {
         var p = rig.root.position;
         var ox = p.x, oy = p.y, oz = p.z;
         var dx = rec.tx[0] - ox, dy = rec.tx[1] - oy, dz = rec.tx[2] - oz;
@@ -332,21 +513,24 @@
           rec.glide = dt > 0 ? Math.min(9, moved / dt) : 0;
         }
         rig.root.rotation.y += clampAngle(rec.tRy - rig.root.rotation.y) * kr;
+        st = {};
+        if (rec.st) for (var k in rec.st) st[k] = rec.st[k];
+        /* Packets arrive unevenly, so the reported speed and the speed the
+         * avatar is actually gliding at disagree — that mismatch is what makes
+         * remote characters look like they are moonwalking. Drive the gait from
+         * the measured movement instead. */
+        if (typeof rec.glide === "number") st.speed = Math.round(rec.glide * 100) / 100;
+      } else {
+        st = {};
+        if (rec.st) for (var k2 in rec.st) st[k2] = rec.st[k2];
       }
 
-      var st = {};
-      if (rec.st) for (var k in rec.st) st[k] = rec.st[k];
       st.t = clock;
-      /* Packets arrive unevenly, so the reported speed and the speed the avatar
-       * is actually gliding at disagree — that mismatch is what makes remote
-       * characters look like they are moonwalking. Drive the gait from the
-       * measured movement instead. */
-      if (typeof rec.glide === "number") st.speed = Math.round(rec.glide * 100) / 100;
       try {
         rig.update(dt, st);
       } catch (e) {}
-      /* Only show co-op avatars once the local player is really in a mission —
-       * at the main menu the engine renders a menu scene we must not clutter. */
+      /* Only show co-op avatars once the local player is really there — during a
+       * loading screen no playable rig is animated and the scene is not ours. */
       var show = !!selfRig;
       try {
         rig.root.visible = show;
@@ -355,7 +539,7 @@
       /* name tag */
       var el = rec.tag;
       if (!el) return;
-      if (!rec.tx || !show) {
+      if (!show || (lobby ? false : !rec.tx)) {
         el.style.display = "none";
         return;
       }
@@ -404,6 +588,7 @@
           var self = pickSelf();
           selfRig = self ? self.rig : null;
           if (self) sendSelf(nowMs, self);
+          checkScreen(nowMs);
           updateRemotes(dt, nowMs);
         }
       }
@@ -425,7 +610,8 @@
         case "mp-init":
           enabled = true;
           refreshHooks();
-          post({ t: "mp-ready", hooks: !!(CS && cam && scene) });
+          screen = detectScreen();
+          post({ t: "mp-ready", hooks: !!(CS && cam && scene), screen: screen });
           break;
         case "mp-disable":
           enabled = false;
@@ -434,19 +620,24 @@
           lastCharSig = "";
           break;
         case "mp-peer":
-          if (CS) addRemote(d.id, { name: d.name, char: d.char });
+          if (CS) addRemote(d.id, { name: d.name, char: d.char, sub: d.sub });
           break;
         case "mp-name":
           var rn = remotes.get(d.id);
           if (rn) setName(rn, d.name);
           break;
+        case "mp-sub":
+          var rs = remotes.get(d.id);
+          if (rs) setSub(rs, d.sub);
+          break;
         case "mp-char":
           var rc = remotes.get(d.id);
           if (rc) {
             if (d.name) setName(rc, d.name);
+            if (d.sub !== undefined) setSub(rc, d.sub);
             applyChar(rc, d.char);
           } else if (CS) {
-            var made = addRemote(d.id, { name: d.name, char: d.char });
+            var made = addRemote(d.id, { name: d.name, char: d.char, sub: d.sub });
             if (made) applyChar(made, d.char);
           }
           break;
@@ -468,6 +659,18 @@
             if (d.char) applyChar(rec, d.char);
             rec.seen = performance.now();
           }
+          break;
+        case "mp-click":
+          var hit = clickByLabels(d.labels || []);
+          post({
+            t: "mp-click-result",
+            req: d.req || null,
+            ok: !!hit,
+            screen: detectScreen()
+          });
+          break;
+        case "mp-screen":
+          post({ t: "mp-screen", screen: detectScreen() });
           break;
         case "mp-leave":
           removeRemote(d.id);
