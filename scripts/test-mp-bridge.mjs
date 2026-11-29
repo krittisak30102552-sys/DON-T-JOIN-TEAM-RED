@@ -122,13 +122,40 @@ const listeners = { message: [] };
 let rafQueue = [];
 let nowMs = 1000;
 
+const nodes = {}; /* selector -> element, mimics the game's menu screens */
+const buttons = []; /* fake menu buttons the bridge can click */
+
+function button(text) {
+  const b = element("button");
+  b.textContent = text;
+  b.disabled = false;
+  b.clicks = 0;
+  b.getClientRects = () => [{}];
+  b.dispatchEvent = (e) => {
+    b.clicks++;
+    b.lastEvent = e;
+    return true;
+  };
+  buttons.push(b);
+  return b;
+}
+
 const documentMock = {
   readyState: "complete",
   head: element("head"),
   body: element("body"),
   createElement: (t) => element(t),
   addEventListener() {},
+  querySelector: (sel) => nodes[sel] || null,
+  querySelectorAll: () => buttons,
 };
+
+class MouseEvent {
+  constructor(type, init) {
+    this.type = type;
+    Object.assign(this, init || {});
+  }
+}
 
 const sandbox = {
   console,
@@ -136,6 +163,7 @@ const sandbox = {
   requestAnimationFrame: (fn) => rafQueue.push(fn),
   document: documentMock,
   parent: { postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))) },
+  MouseEvent,
   Map,
   Set,
   JSON,
@@ -311,7 +339,7 @@ const overlay = documentMock.body.children.find((c) => c.className === "mp-overl
 ok("creates a name-tag overlay", !!overlay);
 ok("overlay is protected from the translator", overlay && overlay._attrs["data-i18n-skip"] === "");
 const tag = overlay && overlay.children[0];
-ok("name tag shows the player name", tag && tag.lastChild && tag.lastChild.textContent === "เพื่อนรัก");
+ok("name tag shows the player name", tag && tag.children[1] && tag.children[1].textContent === "เพื่อนรัก");
 ok("name tag is positioned on screen", tag && tag.style.display === "block" && /px$/.test(tag.style.left));
 
 /* during a loading screen no playable rig is animated: keep avatars hidden */
@@ -323,7 +351,7 @@ ok("shows them again once the player rig is live", remoteRig.root.visible === tr
 
 /* rename + leave */
 send({ t: "mp-char", id: "peer-1", name: "ชื่อใหม่", char: { id: "mundy", color: 1, weapon: "rifle" } });
-ok("renames the tag", tag.lastChild.textContent === "ชื่อใหม่");
+ok("renames the tag", tag.children[1].textContent === "ชื่อใหม่");
 ok("swaps the weapon live", remoteRig.curWeapon === "rifle");
 
 send({ t: "mp-leave", id: "peer-1" });
@@ -342,6 +370,72 @@ ok(
   "prunes peers that stopped sending",
   stale.every((u) => u.rig.disposed === true || !scene.children.includes(u.rig.root))
 );
+
+/* ------------------------------------------------- lobby (menu screens) */
+send({ t: "mp-peer", id: "peer-3", name: "เพื่อนล็อบบี้", char: { id: "jane", color: 7, weapon: null } });
+gameFrame();
+const lobbyCalls = updated.filter((u) => u.rig.kind === "jane");
+const lobbyRig = lobbyCalls[0] && lobbyCalls[0].rig;
+ok("creates an avatar for a peer in the lobby", !!lobbyRig);
+
+send({ t: "mp-state", id: "peer-3", p: [100, 5, 100], ry: 0, s: playerState });
+nodes[".mm-list"] = element("div"); // the main menu is now on screen
+for (let i = 0; i < 25; i++) gameFrame(); // the screen check is throttled to 200 ms
+
+ok(
+  "reports the menu screen to the parent",
+  posted.some((m) => m.t === "mp-screen" && m.screen === "main") ||
+    posted.some((m) => m.t === "mp-ready" && m.screen === "main")
+);
+const gap = Math.abs(lobbyRig.root.position.x - playerRig.root.position.x);
+ok("parks friends beside the player instead of using network positions", gap > 0.5 && gap < 6, `gap=${gap.toFixed(2)} m`);
+ok(
+  "parks them at the player's height, not at the networked one",
+  Math.abs(lobbyRig.root.position.y - playerRig.root.position.y) < 0.001
+);
+const lobbyCall = updated.filter((u) => u.rig === lobbyRig).pop();
+ok("idles in the lobby (no gun, no walking)", lobbyCall.st.speed === 0 && lobbyCall.st.holdGun === false);
+ok("faces the camera in the lobby", typeof lobbyRig.root.rotation.y === "number");
+
+send({ t: "mp-sub", id: "peer-3", sub: "✔ พร้อม" });
+const lobbyTag = overlay.children[overlay.children.length - 1];
+ok("shows ready state above the head", lobbyTag.children[2].textContent === "✔ พร้อม");
+
+delete nodes[".mm-list"];
+step();
+for (let i = 0; i < 60; i++) gameFrame();
+ok(
+  "follows network positions again once the mission starts",
+  Math.abs(lobbyRig.root.position.x - 100) < 0.5,
+  `x=${lobbyRig.root.position.x.toFixed(2)}`
+);
+
+/* ------------------------------------------------------- menu automation */
+buttons.length = 0;
+const playBtn = button("เล่น");
+const wrapBtn = button("เล่นตัวละครคอลเลกชัน"); // the whole menu list: must NOT win
+nodes[".mm-list"] = element("div");
+send({ t: "mp-click", labels: ["PLAY", "เล่น"], req: "r1" });
+ok("clicks the most specific matching button", playBtn.clicks === 1 && wrapBtn.clicks === 0);
+ok(
+  "reports the click result with the current screen",
+  posted.some((m) => m.t === "mp-click-result" && m.req === "r1" && m.ok === true && m.screen === "main")
+);
+
+send({ t: "mp-click", labels: ["NOT A REAL BUTTON"], req: "r2" });
+ok(
+  "reports failure when the label is not on screen",
+  posted.some((m) => m.t === "mp-click-result" && m.req === "r2" && m.ok === false)
+);
+
+const disabledBtn = button("เล่น");
+disabledBtn.disabled = true;
+playBtn.clicks = 0;
+buttons.length = 0;
+buttons.push(disabledBtn);
+send({ t: "mp-click", labels: ["เล่น"], req: "r3" });
+ok("never clicks a disabled button", disabledBtn.clicks === 0);
+delete nodes[".mm-list"];
 
 /* disable */
 send({ t: "mp-disable" });
