@@ -7,6 +7,7 @@ import i18nScript from "./i18n.js?raw";
 import i18nDict from "./i18n-dict.txt?raw";
 import mpBridge from "./mp-bridge.js?raw";
 import tweaks from "./tweaks.js?raw";
+import lobbyBg from "./images/lobby-bg.jpg";
 
 /* Globally unique room namespace for this game. Rooms are discovered through
  * public decentralised relays (no server to host, no accounts, no keys). */
@@ -248,7 +249,6 @@ export default function App() {
   const [panelOpen, setPanelOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [hooksOk, setHooksOk] = useState(false);
-  const [camOk, setCamOk] = useState(true);
   const [screen, setScreen] = useState("loading");
   const [ready, setReady] = useState(false);
   const [mode, setMode] = useState("story");
@@ -263,6 +263,10 @@ export default function App() {
   const pfRef = useRef<any>(null);
   const chatActionRef = useRef<any>(null);
   const goActionRef = useRef<any>(null);
+  const wcRef = useRef<any>(null);
+  const clkRef = useRef<any>(null);
+  const clkPending = useRef<Record<string, number>>({});
+  const clkOffset = useRef<Record<string, number>>({});
   const peersRef = useRef<Map<string, Peer>>(new Map());
   const charRef = useRef<CharInfo | null>(null);
   const readyRef = useRef(false);
@@ -351,11 +355,17 @@ export default function App() {
       } else if (d.t === "mp-ready") {
         setHooksOk(!!d.hooks);
         if (d.screen) setScreen(d.screen);
-        if (typeof d.camOk === "boolean") setCamOk(d.camOk);
       } else if (d.t === "mp-screen") {
         setScreen(d.screen);
-        if (typeof d.camOk === "boolean") setCamOk(d.camOk);
         if (d.screen === "playing") setCountdown(0);
+      } else if (d.t === "mp-clock") {
+        /* the bridge scraped our own wave banner: rebroadcast it as room time */
+        if (roomRef.current && wcRef.current && typeof d.left === "number") {
+          try {
+            const res = wcRef.current.send({ left: d.left });
+            if (res && typeof res.catch === "function") res.catch(() => {});
+          } catch (e) {}
+        }
       } else if (d.t === "mp-click-result") {
         if (d.screen) setScreen(d.screen);
         const r = d.req ? clickResolvers.current[d.req] : null;
@@ -370,6 +380,12 @@ export default function App() {
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, []);
+
+  /* the host's wave banner is the clock of the whole room */
+  useEffect(() => {
+    if (!room) return;
+    postToGame({ t: "mp-clockrole", host: iAmHost });
+  }, [iAmHost, postToGame, room]);
 
   /* --------------------------------------- lobby look: hide the game's menu */
 
@@ -523,6 +539,10 @@ export default function App() {
     pfRef.current = null;
     chatActionRef.current = null;
     goActionRef.current = null;
+    wcRef.current = null;
+    clkRef.current = null;
+    clkPending.current = {};
+    clkOffset.current = {};
     peersRef.current.clear();
     syncPeers();
     postToGame({ t: "mp-coop", on: false });
@@ -537,6 +557,16 @@ export default function App() {
     pushLine({ from: "", text: "ออกจากห้องแล้ว", sys: true });
     setBusy(false);
   }, [postToGame, pushLine, syncPeers]);
+
+  const pingClock = useCallback(() => {
+    if (!clkRef.current) return;
+    try {
+      const t0 = Date.now();
+      clkPending.current[String(t0)] = 1;
+      const res = clkRef.current.send({ t0 });
+      if (res && typeof res.catch === "function") res.catch(() => {});
+    } catch (e) {}
+  }, []);
 
   const join = useCallback(
     async (rawCode: string) => {
@@ -569,11 +599,15 @@ export default function App() {
           ready: false,
         });
         const ch = r.makeAction<string>("c");
-        const go = r.makeAction<{ mode: string; char: string }>("go");
+        const go = r.makeAction<{ mode: string; char: string; at: number }>("go");
+        const wc = r.makeAction<{ left: number }>("wc");
+        const clk = r.makeAction<{ t0: number; t1?: number }>("clk");
         trRef.current = tr;
         pfRef.current = pf;
         chatActionRef.current = ch;
         goActionRef.current = go;
+        wcRef.current = wc;
+        clkRef.current = clk;
 
         pf.onChange((v: any, ctx: any) => {
           if (ctx.self || !v) return;
@@ -617,13 +651,39 @@ export default function App() {
         go.onMessage((data: any, ctx: any) => {
           const modeId = (data && data.mode) || "story";
           const charId = (data && data.char) || "dell";
-          const at = typeof data.at === "number" ? data.at : Date.now() + 4000;
+          const off = clkOffset.current[ctx.userId] || 0;
+          const at = (typeof data.at === "number" ? data.at : Date.now() + 4000) - off;
           pushLine({ from: "", text: peerName(ctx.userId) + " สั่งเริ่มเกม", sys: true });
           beginCountdown(modeId, charId, at);
         });
 
+        /* NTP-style handshake: every machine's wall clock is a little different,
+         * and a skewed clock would undo the shared start moment — so measure the
+         * offset to each peer and translate the host's timestamp into local time */
+        clk.onMessage((msg: any, ctx: any) => {
+          if (!msg || typeof msg.t0 !== "number") return;
+          if (typeof msg.t1 !== "number") {
+            try {
+              const res = clk.send({ t0: msg.t0, t1: Date.now() });
+              if (res && typeof res.catch === "function") res.catch(() => {});
+            } catch (e) {}
+            return;
+          }
+          if (clkPending.current[String(msg.t0)]) {
+            delete clkPending.current[String(msg.t0)];
+            clkOffset.current[ctx.userId] = msg.t1 - (msg.t0 + Date.now()) / 2;
+          }
+        });
+
+        wc.onMessage((msg: any) => {
+          if (msg && typeof msg.left === "number") {
+            postToGame({ t: "mp-clockset", left: msg.left });
+          }
+        });
+
         r.onUserJoin(({ userId }: any) => {
           upsertPeer(userId);
+          pingClock();
           postToGame({ t: "mp-peer", id: userId, name: peerName(userId), sub: "⏳ ยังไม่พร้อม" });
           pushLine({ from: "", text: "มีผู้เล่นเข้าห้อง", sys: true });
         });
@@ -642,6 +702,7 @@ export default function App() {
 
         const self = await r.getSelf();
         setSelfId(self.userId);
+        pingClock();
 
         await pf.set({
           name: nm,
@@ -933,7 +994,17 @@ export default function App() {
 
       {/* ------------------------------------------------------- lobby screen */}
       {showLobby && (
-        <div className={"lb-root" + (camOk ? "" : " lb-flat")}>
+        <div
+          className="lb-root lb-flat"
+          style={{
+            backgroundImage:
+              "linear-gradient(180deg, rgba(9,4,4,.86) 0%, rgba(9,4,4,.42) 42%, rgba(7,3,3,.9) 100%), url(" +
+              lobbyBg +
+              ")",
+            backgroundSize: "cover",
+            backgroundPosition: "center 30%",
+          }}
+        >
           <div className="lb-top">
             <span className="lb-title">🏕 ล็อบบี้</span>
             <span className="lb-code">{room}</span>
