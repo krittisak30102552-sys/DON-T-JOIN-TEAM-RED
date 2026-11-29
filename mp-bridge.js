@@ -55,6 +55,12 @@
   var enListAt = 0;
   var enLastPost = 0;
   var prevPlaying = false;
+  var voteBtn = null; /* the room's "skip ahead together" button */
+  var myVote = 0;
+  var voteId = -1;
+  var voteMap = new Map(); /* peer -> {vid, v} */
+  var peerCount = 0;
+  var lastTidy = 0;
   var clockNode = null; /* the game's own "wave in mm:ss" banner text */
   var clockDiv = null; /* our host-authoritative replacement for it */
   var clockIsHost = false;
@@ -682,6 +688,186 @@
     else if (gameRef.paused || gameRef.panel) applyTime(gameRef, hostTime, el);
   }
 
+  /* ------------------------------------------------ the engineer look */
+
+  /* The reference sheet the user handed over: hard hat, dark goggles, work
+   * apron with a waist band, side pouches, orange gloves and a rope coil at
+   * the hip. The game's rigs expose their bones and sockets, so the kit is
+   * bolted straight onto them — one per rig, forever. */
+  function dressKit(rig) {
+    if (!rig || !CS || !CS.Mesher || !CS.box || !CS.bake) return;
+    if (!rig.userData) {
+      try {
+        rig.userData = {};
+      } catch (e) {
+        return;
+      }
+    }
+    if (rig.userData.__mpKit) return;
+    rig.userData.__mpKit = 1;
+    var c = ensureFxCtors();
+    if (!c || !c.protoMat || !c.meshCtor) return;
+    function mat(hex) {
+      var m = c.protoMat.clone();
+      if (m.color && m.color.setHex) m.color.setHex(hex);
+      if (m.emissive && m.emissive.setHex) m.emissive.setHex(0x000000);
+      return m;
+    }
+    function part(bone, sock, x, y, z, w, h, d, hex) {
+      var parent = (sock && rig.sock && rig.sock[sock]) || (bone && rig.b && rig.b[bone]) || rig.root;
+      try {
+        var M = new CS.Mesher();
+        CS.box(M, w, h, d, { bevel: 0.012 });
+        var m = new c.meshCtor(CS.bake(M), mat(hex));
+        m.position.set(x, y, z);
+        try {
+          m.castShadow = true;
+        } catch (e) {}
+        parent.add(m);
+      } catch (e) {}
+    }
+    part("head", "face", 0, 0.02, 0.1, 0.17, 0.05, 0.03, 0x141414); /* goggles */
+    part("chest", "chestF", 0, -0.12, 0.15, 0.3, 0.42, 0.05, 0x33241a); /* apron */
+    part("pelvis", "hips", 0, -0.02, 0.1, 0.34, 0.07, 0.1, 0x241a12); /* waist band */
+    part("pelvis", "hips", 0.17, -0.1, 0.06, 0.09, 0.13, 0.07, 0x2c2018); /* pouch R */
+    part("pelvis", "hips", -0.17, -0.1, 0.06, 0.09, 0.13, 0.07, 0x2c2018); /* pouch L */
+    part("foreL", null, 0, -0.24, 0.02, 0.08, 0.1, 0.08, 0xd8831f); /* glove L */
+    part("foreR", null, 0, -0.24, 0.02, 0.08, 0.1, 0.08, 0xd8831f); /* glove R */
+    try {
+      var TH = window.__THREE__;
+      var hipsG = (rig.sock && rig.sock.hips) || (rig.b && rig.b.pelvis) || rig.root;
+      if (TH && TH.TorusGeometry && TH.Mesh) {
+        for (var k = 0; k < 2; k++) {
+          var tm = new TH.Mesh(new TH.TorusGeometry(0.085 - k * 0.02, 0.018, 6, 14), mat(0xc9a86a));
+          tm.position.set(0.2, -0.16 - k * 0.035, 0.02);
+          tm.rotation.y = Math.PI / 2;
+          hipsG.add(tm);
+        }
+      }
+    } catch (e) {}
+  }
+
+  /* ------------------------------------- skip ahead, but only together */
+
+  /* One button for the whole room: everyone taps it, and when the last player
+   * does, the host jumps the map forward — prep ends into the wave, a running
+   * wave is cleared into the next prep. Votes reset on every phase change. */
+  function ensureVoteBtn() {
+    if (voteBtn) return voteBtn;
+    ensureOverlay();
+    if (!overlay || !document.createElement) return null;
+    voteBtn = document.createElement("button");
+    voteBtn.className = "mp-vote";
+    voteBtn.setAttribute("data-i18n-skip", "");
+    voteBtn.addEventListener("click", function () {
+      myVote = myVote ? 0 : 1;
+      post({ t: "mp-voteout", vid: voteId, v: myVote });
+      voteTick(performance.now());
+    });
+    overlay.appendChild(voteBtn);
+    return voteBtn;
+  }
+
+  function voteCount() {
+    var n = myVote ? 1 : 0;
+    voteMap.forEach(function (v) {
+      if (v && v.vid === voteId && v.v) n++;
+    });
+    return n;
+  }
+
+  function executeSkip(g) {
+    try {
+      if (g.phase === "prep") {
+        g.countdown = 0;
+      } else {
+        if (g.enemies) {
+          for (var i = 0; i < g.enemies.length; i++) {
+            if (g.enemies[i] && typeof g.enemies[i].hp === "number") g.enemies[i].hp = 0;
+          }
+        }
+        if (g.spawnQ && g.spawnQ.length) g.spawnQ.length = 0;
+      }
+    } catch (e) {}
+  }
+
+  function voteTick(nowMs) {
+    if (!(coOp && screen === "playing")) {
+      if (voteBtn) voteBtn.style.display = "none";
+      return;
+    }
+    var btn = ensureVoteBtn();
+    if (!btn) return;
+    btn.style.display = "block";
+    var g = gameRef;
+    var vid = g ? (g.wave | 0) * 2 + (g.phase === "prep" ? 0 : 1) : 0;
+    if (vid !== voteId) {
+      voteId = vid;
+      myVote = 0;
+      voteMap = new Map();
+    }
+    var total = peerCount + 1;
+    var got = voteCount();
+    btn.textContent = (myVote ? "✔ " : "⏭ ") + "ข้ามช่วงนี้ " + got + "/" + total;
+    if (total > 1 && got >= total && clockIsHost && g) {
+      executeSkip(g);
+      myVote = 0;
+      voteMap = new Map();
+      voteId = -1;
+    }
+  }
+
+  /* ------------------------------------------ tidy everything on the floor */
+
+  function pickupPos(e) {
+    if (!e) return null;
+    if (e.pos && typeof e.pos.set === "function") return e.pos;
+    if (e.root && e.root.position) return e.root.position;
+    if (e.mesh && e.mesh.position) return e.mesh.position;
+    if (e.actor && e.actor.root && e.actor.root.position) return e.actor.root.position;
+    if (e.body && e.body.position) return e.body.position;
+    return null;
+  }
+
+  /* Every item lying around gets sorted by kind and lined up in neat rows of
+   * six around the pile's own centre — same loot, same area, floor stays clean. */
+  function tidyPickups(nowMs) {
+    if (nowMs - lastTidy < 2000) return;
+    lastTidy = nowMs;
+    var g = gameRef;
+    if (!g || !g.pickups || !g.pickups.length) return;
+    var pts = [];
+    var cx = 0;
+    var cz = 0;
+    var i;
+    for (i = 0; i < g.pickups.length; i++) {
+      var q = pickupPos(g.pickups[i]);
+      if (q && isFinite(q.x) && isFinite(q.z)) pts.push({ e: g.pickups[i], q: q });
+    }
+    if (pts.length < 2) return;
+    for (i = 0; i < pts.length; i++) {
+      cx += pts[i].q.x;
+      cz += pts[i].q.z;
+    }
+    cx /= pts.length;
+    cz /= pts.length;
+    pts.sort(function (a, b) {
+      var ka = String(a.e.kind || a.e.id || a.e.type || "");
+      var kb = String(b.e.kind || b.e.id || b.e.type || "");
+      if (ka !== kb) return ka < kb ? -1 : 1;
+      return a.q.x - b.q.x || a.q.z - b.q.z;
+    });
+    var cols = 6;
+    var sp = 0.75;
+    for (i = 0; i < pts.length; i++) {
+      var row = Math.floor(i / cols);
+      var inRow = Math.min(pts.length - row * cols, cols);
+      var col = i % cols;
+      pts[i].q.x = cx + (col - (inRow - 1) / 2) * sp;
+      pts[i].q.z = cz + row * sp;
+    }
+  }
+
   /* --------------------------------------------- friends' flashlights */
 
   function spotCtor() {
@@ -957,6 +1143,10 @@
       "background:#e23b3b;margin-right:5px;vertical-align:1px;box-shadow:0 0 6px #e23b3b}" +
       ".mp-tag em{display:block;font:400 10px/1.3 'Kanit',sans-serif;font-style:normal;" +
       "color:#ffd7a8;opacity:.9}" +
+      ".mp-vote{position:absolute;right:14px;bottom:70px;pointer-events:auto;" +
+      "cursor:pointer;font:600 13px/1.2 'Kanit','Noto Sans Thai',sans-serif;color:#fff;" +
+      "background:rgba(20,10,8,.78);border:1px solid rgba(220,120,60,.6);border-radius:4px;" +
+      "padding:6px 12px;text-shadow:0 1px 2px #000}" +
       ".mp-clock{position:absolute;transform:translate(-50%,0);white-space:nowrap;" +
       "font:600 15px/1.3 'Kanit','Noto Sans Thai',sans-serif;color:#fff;" +
       "text-shadow:0 1px 3px #000,0 0 10px rgba(0,0,0,.9);padding:2px 10px;" +
@@ -1387,6 +1577,7 @@
         rig.update(dt, st);
       } catch (e) {}
       setFlash(rec);
+      dressKit(rig);
       /* Only show co-op avatars once the local player is really there — during a
        * loading screen no playable rig is animated and the scene is not ours. */
       var show = !!selfRig || (lobby && !!cam);
@@ -1406,6 +1597,7 @@
           scene.add(proot);
         } catch (e) {}
       }
+      dressKit(previewRec.rig);
       if (lobby) {
         lobbySlot(proot, 0);
         var pst = previewState();
@@ -1441,6 +1633,7 @@
         if (CS && cam && scene) {
           var self = pickSelf();
           selfRig = self ? self.rig : null;
+          if (selfRig) dressKit(selfRig);
           if (self) sendSelf(nowMs, self);
           checkScreen(nowMs);
           updateRemotes(dt, nowMs);
@@ -1454,6 +1647,8 @@
               followTime(nowMs); /* write first … */
               sendTime(nowMs); /* … so the host's snapshot is never stale */
               enemySync(nowMs);
+              tidyPickups(nowMs);
+              voteTick(nowMs);
             } else {
               if (prevPlaying) {
                 /* a finished run: the next one gets a fresh squad and a fresh
@@ -1511,6 +1706,10 @@
           clockIsHost = false;
           hostTime = null;
           gameRef = null;
+          myVote = 0;
+          voteId = -1;
+          voteMap = new Map();
+          if (voteBtn) voteBtn.style.display = "none";
           mpSeq = 0;
           lastAlive.clear();
           enSnaps.clear();
@@ -1543,6 +1742,14 @@
             enListAt = performance.now();
           }
           break;
+        case "mp-vote":
+          if (typeof d.vid === "number") {
+            voteMap.set(d.peer, { vid: d.vid, v: !!d.v });
+          }
+          break;
+        case "mp-peers":
+          peerCount = d.n | 0;
+          break;
         case "mp-kill":
           if (gameRef && gameRef.enemies && typeof d.seq === "number") {
             for (var ki = 0; ki < gameRef.enemies.length; ki++) {
@@ -1572,6 +1779,10 @@
           if (!coOp) {
             hostTime = null;
             gameRef = null;
+            myVote = 0;
+            voteId = -1;
+            voteMap = new Map();
+            if (voteBtn) voteBtn.style.display = "none";
             remotes.forEach(function (r) {
               dropFlash(r);
             });
