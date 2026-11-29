@@ -1149,6 +1149,29 @@ export default function App() {
         .mp-orient-hint{max-width:min(330px,calc(100vw - 24px));margin-top:5px;text-align:right;
           color:#c6d8e8;background:rgba(5,10,16,.78);border:1px solid rgba(120,190,255,.22);
           border-radius:4px;padding:4px 7px;font:400 10.5px/1.4 'Kanit',sans-serif}
+        /* Keep the online/rotate controls away from the lower gameplay HUD on phones. */
+        @media (max-width:860px) {
+          .mp-ui {
+            top:calc(8px + env(safe-area-inset-top));
+            right:calc(8px + env(safe-area-inset-right));
+            bottom:auto;
+            max-width:calc(100vw - 16px);
+          }
+          .mp-actions {gap:4px;justify-content:flex-end}
+          .mp-btn {padding:5px 8px;font-size:11px;box-shadow:0 2px 9px rgba(0,0,0,.48)}
+          .mp-orient-hint {font-size:10px;max-width:min(270px,calc(100vw - 20px))}
+          .mp-panel {
+            width:min(320px,calc(100vw - 16px));
+            max-height:min(66dvh,480px);
+            margin-bottom:7px;
+          }
+          .mp-bd {padding:8px 9px;gap:7px}
+        }
+        @media (max-width:860px) and (orientation:landscape) {
+          .mp-ui {top:calc(6px + env(safe-area-inset-top));right:calc(8px + env(safe-area-inset-right))}
+          .mp-btn {padding:4px 7px;font-size:10.5px}
+          .mp-panel {max-height:min(62dvh,390px)}
+        }
         .mp-panel{pointer-events:auto;width:min(360px,calc(100vw - 24px));margin-bottom:8px;
           background:rgba(10,7,7,.94);border:1px solid rgba(226,59,59,.45);border-radius:6px;
           box-shadow:0 8px 34px rgba(0,0,0,.75);overflow:hidden;
