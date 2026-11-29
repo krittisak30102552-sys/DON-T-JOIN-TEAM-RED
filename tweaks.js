@@ -45,6 +45,8 @@
   }
 
   fitGameViewport();
+  document.addEventListener("DOMContentLoaded", fitGameViewport, { once: true });
+  window.addEventListener("load", fitGameViewport, { once: true });
   window.addEventListener("orientationchange", function () {
     window.setTimeout(function () {
       fitGameViewport();
