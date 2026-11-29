@@ -49,6 +49,12 @@
   var hostTimeAt = 0;
   var lastTimePost = 0;
   var spotCtorCache = null;
+  var mpSeq = 0; /* spawn order of this run — the same on every machine */
+  var lastAlive = new Map(); /* seq -> was alive last frame (death sharing) */
+  var enSnaps = new Map(); /* seq -> host's transform of that monster */
+  var enListAt = 0;
+  var enLastPost = 0;
+  var prevPlaying = false;
   var clockNode = null; /* the game's own "wave in mm:ss" banner text */
   var clockDiv = null; /* our host-authoritative replacement for it */
   var clockIsHost = false;
@@ -481,6 +487,125 @@
     fxPool.length = 0;
   }
 
+  /* ------------------------------------ one world, not one world per peer */
+
+  /* Even with one timeline, each machine rolled its own monsters: the wave
+   * budget, the route pool and every spawn point come from Math.random. So we
+   * swap in a seeded PRNG around the engine's own startWave/spawnEnemy calls,
+   * with seeds built from (wave, spawn order) — values that are already equal
+   * everywhere — and every machine rolls the exact same night. */
+  function mulberry32(a) {
+    return function () {
+      a |= 0;
+      a = (a + 0x6d2b79f5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function withSeed(seed, fn, self, args) {
+    var orig = Math.random;
+    Math.random = mulberry32(seed);
+    try {
+      return fn.apply(self, args);
+    } finally {
+      Math.random = orig;
+    }
+  }
+
+  function wrapSpawns(g) {
+    if (!g) return;
+    /* wrapped per method: the engine instance appears before every part of
+     * itself exists, so each hook arms as soon as its target does */
+    if (!g.__mpWrapWave && typeof g.startWave === "function") {
+      g.__mpWrapWave = true;
+      var oWave = g.startWave;
+      g.startWave = function () {
+        var w = (g.wave | 0) + 1;
+        return withSeed(9000 + w * 7919, oWave, this, arguments);
+      };
+    }
+    if (!g.__mpWrapSpawn && typeof g.spawnEnemy === "function" && g.enemies) {
+      g.__mpWrapSpawn = true;
+      var oSpawn = g.spawnEnemy;
+      g.spawnEnemy = function () {
+        var n = g.enemies.length;
+        var seed = 100000 + (((g.wave | 0) * 7919 + (mpSeq + 1) * 104729) % 2147483647);
+        var r = withSeed(seed, oSpawn, this, arguments);
+        try {
+          for (var i = n; i < g.enemies.length; i++) {
+            if (g.enemies[i] && g.enemies[i].__mpSeq === undefined) g.enemies[i].__mpSeq = ++mpSeq;
+          }
+        } catch (e) {}
+        return r;
+      };
+    }
+  }
+
+  function enemyPos(e) {
+    if (e.pos && typeof e.pos.set === "function") return e.pos;
+    if (e.body && e.body.position) return e.body.position;
+    if (e.actor && e.actor.root && e.actor.root.position) return e.actor.root.position;
+    return null;
+  }
+
+  /* Deaths travel both ways; positions flow from the host. Between snapshots
+   * each guest glides its own copy toward the host's last word, so a monster
+   * is in (about) the same place on every screen. */
+  function enemySync(nowMs) {
+    var g = gameRef;
+    if (!g || !g.enemies) return;
+    var arr = g.enemies;
+    var i, e, seq;
+    for (i = 0; i < arr.length; i++) {
+      e = arr[i];
+      if (!e || e.__mpSeq === undefined) continue;
+      seq = e.__mpSeq;
+      var alive = !(e.dead || (typeof e.hp === "number" && e.hp <= 0));
+      if (alive && e.__mpBorn === undefined) e.__mpBorn = clock;
+      var was = lastAlive.get(seq);
+      if (was === true && !alive) post({ t: "mp-kill", seq: seq });
+      lastAlive.set(seq, alive);
+    }
+    if (clockIsHost && nowMs - enLastPost >= 250) {
+      enLastPost = nowMs;
+      var list = [];
+      for (i = 0; i < arr.length && list.length < 26; i++) {
+        e = arr[i];
+        if (!e || e.__mpSeq === undefined || e.dead || (typeof e.hp === "number" && e.hp <= 0)) continue;
+        var p = enemyPos(e);
+        if (!p || !isFinite(p.x)) continue;
+        list.push([
+          e.__mpSeq,
+          Math.round(p.x * 100) / 100,
+          Math.round(p.y * 100) / 100,
+          Math.round(p.z * 100) / 100,
+          Math.round((typeof e.yaw === "number" ? e.yaw : 0) * 100) / 100,
+          Math.round((e.hp / (e.maxHp || 1)) * 100) / 100
+        ]);
+      }
+      post({ t: "mp-en", list: list });
+    }
+    if (clockIsHost || !enSnaps || nowMs - enListAt > 2500) return;
+    for (i = 0; i < arr.length; i++) {
+      e = arr[i];
+      if (!e || e.__mpSeq === undefined || e.dead || (typeof e.hp === "number" && e.hp <= 0)) continue;
+      var snap = enSnaps.get(e.__mpSeq);
+      if (snap) {
+        var pp = enemyPos(e);
+        if (pp) {
+          pp.x += (snap[1] - pp.x) * 0.12;
+          pp.y += (snap[2] - pp.y) * 0.12;
+          pp.z += (snap[3] - pp.z) * 0.12;
+        }
+        if (typeof e.hp === "number" && typeof e.maxHp === "number") e.hp = snap[5] * e.maxHp;
+      } else if (e.__mpBorn !== undefined && clock - e.__mpBorn > 2) {
+        e.hp = 0; /* the host's night has no such monster: it died over there */
+      }
+    }
+  }
+
   /* --------------------------------------- the room runs on one timeline */
 
   /* Every machine simulates its own night, so any pause, hitch or late start
@@ -644,7 +769,7 @@
         if (!el || (el.children && el.children.length > 2)) continue;
         var t = el.textContent || "";
         if (t.length > 64) continue;
-        if (/\d{1,2}:\d{2}/.test(t) && (/จะมาใน/.test(t) || /WAVE|INCOMING|IN /.test(t))) {
+        if (/\d{1,2}:\d{2}/.test(t) && (/จะมาใน|เหลืออยู่/.test(t) || /WAVE|INCOMING|IN /.test(t))) {
           clockNode = el;
           return el;
         }
@@ -1319,12 +1444,35 @@
           if (self) sendSelf(nowMs, self);
           checkScreen(nowMs);
           updateRemotes(dt, nowMs);
-          if (coOp && screen === "playing") {
-            if (!alliesArr && !pushWatch) installPushWatch();
-            watchGame();
-            parkAllies();
-            followTime(nowMs); /* write first … */
-            sendTime(nowMs); /* … so the host's snapshot is never stale */
+          if (coOp) {
+            if (screen === "playing") {
+              prevPlaying = true;
+              if (!alliesArr && !pushWatch) installPushWatch();
+              watchGame();
+              if (gameRef) wrapSpawns(gameRef);
+              parkAllies();
+              followTime(nowMs); /* write first … */
+              sendTime(nowMs); /* … so the host's snapshot is never stale */
+              enemySync(nowMs);
+            } else {
+              if (prevPlaying) {
+                /* a finished run: the next one gets a fresh squad and a fresh
+                 * engine instance, so drop the old handles and re-arm */
+                prevPlaying = false;
+                releaseAllies();
+                stopPushWatch();
+                alliesArr = null;
+                gameRef = null;
+                hostTime = null;
+                mpSeq = 0;
+                lastAlive.clear();
+                enSnaps.clear();
+                enListAt = 0;
+              }
+              /* arm the squad watch long before the run starts, so the push
+               * can never happen behind our back during a loading screen */
+              if (!alliesArr && !pushWatch) installPushWatch();
+            }
           }
           updateFx();
           clockTick(nowMs);
@@ -1359,9 +1507,13 @@
         case "mp-disable":
           enabled = false;
           coOp = false;
+          prevPlaying = false;
           clockIsHost = false;
           hostTime = null;
           gameRef = null;
+          mpSeq = 0;
+          lastAlive.clear();
+          enSnaps.clear();
           clockCleanup();
           clearRemotes();
           dropPreview();
@@ -1380,6 +1532,27 @@
         case "mp-clockset":
           clockLeft = typeof d.left === "number" && d.left >= 0 ? d.left : -1;
           clockLeftAt = performance.now();
+          break;
+        case "mp-en":
+          if (Array.isArray(d.list)) {
+            enSnaps = new Map();
+            for (var ei = 0; ei < d.list.length; ei++) {
+              var row = d.list[ei];
+              if (Array.isArray(row) && row.length >= 5) enSnaps.set(row[0], row);
+            }
+            enListAt = performance.now();
+          }
+          break;
+        case "mp-kill":
+          if (gameRef && gameRef.enemies && typeof d.seq === "number") {
+            for (var ki = 0; ki < gameRef.enemies.length; ki++) {
+              var ke = gameRef.enemies[ki];
+              if (ke && ke.__mpSeq === d.seq && !(ke.dead || ke.hp <= 0)) {
+                ke.hp = 0;
+                lastAlive.set(d.seq, false);
+              }
+            }
+          }
           break;
         case "mp-timeset":
           if (typeof d.h === "number" && typeof d.rt === "number") {

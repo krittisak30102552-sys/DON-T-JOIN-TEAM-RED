@@ -810,6 +810,123 @@ send({ t: "mp-leave", id: "peer-9" });
 gameFrame();
 ok("the torch leaves with its owner", !scene.children.some((c) => c.isSpotLight));
 
+/* ---------------- one world: same rolls, same monsters, same deaths */
+const mkEnemy = () => ({
+  hp: 10,
+  maxHp: 10,
+  dead: false,
+  yaw: 0,
+  pos: { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } },
+});
+gameMock.enemies = [];
+gameMock.startWave = function () {
+  this._draw = Math.random();
+  this.wave++;
+};
+gameMock.spawnEnemy = function () {
+  const e = mkEnemy();
+  e.pos.x = Math.random() * 100;
+  this.enemies.push(e);
+  return e;
+};
+const gameMockB = {
+  enemies: [],
+  hours: 16.5,
+  runTime: 0,
+  phase: "prep",
+  countdown: 120,
+  wave: 0,
+  waveT: 0,
+  paused: false,
+  panel: false,
+  flashOn: false,
+  startWave: gameMock.startWave,
+  spawnEnemy: gameMock.spawnEnemy,
+};
+const nativeRandom = Math.random;
+gameFrame(); /* wrapSpawns runs on the captured game */
+ok(
+  "wraps the engine's wave and spawn rolls",
+  gameMock.__mpWrapWave === true && gameMock.__mpWrapSpawn === true
+);
+gameMock.wave = 3;
+gameMock.startWave();
+const draw1 = gameMock._draw;
+gameMock.wave = 3;
+gameMock.startWave();
+ok("the same wave rolls the same decisions twice", draw1 === gameMock._draw);
+fakeAlly2.update(gameMockB, 0.016);
+gameFrame();
+gameMockB.wave = 3;
+gameMockB.startWave();
+ok(
+  "…and the same decisions on another machine's game",
+  gameMockB._draw === draw1 && Math.random === nativeRandom
+);
+fakeAlly2.update(gameMock, 0.016);
+gameFrame();
+
+gameMock.wave = 3;
+gameMock.spawnEnemy();
+ok("tags every spawn with the room-wide spawn order", gameMock.enemies[0].__mpSeq === 1);
+
+send({ t: "mp-clockrole", host: true });
+posted.length = 0;
+nowMs += 300;
+gameFrame();
+const enMsg = posted.find((m) => m.t === "mp-en");
+ok(
+  "the host streams where every monster stands",
+  !!enMsg && Array.isArray(enMsg.list) && enMsg.list[0][0] === 1 && enMsg.list[0][5] === 1
+);
+
+send({ t: "mp-clockrole", host: false });
+const e1 = gameMock.enemies[0];
+const startX = e1.pos.x;
+send({ t: "mp-en", list: [[1, 60, 1, 60, 0, 0.5]] });
+gameFrame();
+gameFrame();
+ok(
+  "guests glide their monsters to the host's positions",
+  Math.abs(e1.pos.x - 60) < Math.abs(startX - 60) && e1.pos.x !== startX
+);
+ok("guests share the host's damage too", e1.hp === 5);
+
+e1.__mpBorn = -10;
+send({ t: "mp-en", list: [] });
+gameFrame();
+ok("a monster the host no longer has dies on the guest", e1.hp === 0);
+
+gameMock.spawnEnemy();
+gameFrame();
+posted.length = 0;
+gameMock.enemies[1].hp = 0;
+gameFrame();
+ok(
+  "a kill on this machine is told to the room",
+  posted.some((m) => m.t === "mp-kill" && m.seq === 2)
+);
+
+gameMock.spawnEnemy();
+gameFrame();
+send({ t: "mp-kill", seq: 3 });
+ok("a kill elsewhere drops the same monster here", gameMock.enemies[2].hp === 0);
+
+/* a finished run must not leak its squad/timeline into the next one */
+nodes[".mm-list"] = element("div");
+nowMs += 250;
+gameFrame();
+send({ t: "mp-coop", on: true });
+delete nodes[".mm-list"];
+nowMs += 250;
+gameFrame();
+squad.push(fakeAlly2);
+gameFrame();
+fakeAlly2.update(gameMock, 0.016);
+gameFrame();
+gameMock.spawnEnemy();
+ok("the next run starts its spawn order over", gameMock.enemies[3].__mpSeq === 1);
+
 /* disable */
 send({ t: "mp-disable" });
 posted.length = 0;
