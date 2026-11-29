@@ -182,6 +182,7 @@ function button(text) {
   return b;
 }
 
+const allElements = []; /* everything querySelectorAll("*") should see */
 const docListeners = {};
 const documentMock = {
   readyState: "complete",
@@ -190,7 +191,7 @@ const documentMock = {
   createElement: (t) => element(t),
   addEventListener: (t, fn, cap) => (docListeners[t] ||= []).push({ fn, cap: !!cap }),
   querySelector: (sel) => nodes[sel] || null,
-  querySelectorAll: () => buttons,
+  querySelectorAll: (sel) => (sel === "*" ? allElements.slice() : buttons),
   pointerLockElement: null,
 };
 
@@ -665,6 +666,39 @@ ok(
 cam.position.set(10, 3, 10);
 delete nodes[".mm-list"];
 for (let i = 0; i < 20; i++) gameFrame();
+
+/* -------------------------- one wave clock for the whole room */
+const banner = element("div");
+banner.textContent = "คลื่นที่ 01 จะมาใน 02:00";
+banner.getBoundingClientRect = () => ({ left: 500, top: 40, width: 200, height: 30 });
+allElements.push(banner);
+
+send({ t: "mp-clockrole", host: true });
+nowMs += 2500;
+gameFrame();
+ok(
+  "host broadcasts its own wave clock",
+  posted.some((m) => m.t === "mp-clock" && m.left === 120)
+);
+
+send({ t: "mp-clockrole", host: false });
+send({ t: "mp-clockset", left: 100 });
+nowMs += 300;
+gameFrame();
+ok("hides the local clock that disagrees with the room", banner.style.visibility === "hidden");
+const clockEl = overlay.children.find((c) => c.className === "mp-clock");
+ok(
+  "draws the host's countdown where the game's one was",
+  !!clockEl && /01:(39|40)/.test(clockEl.textContent || "") && /px$/.test(clockEl.style.left),
+  clockEl ? clockEl.textContent : ""
+);
+ok("keeps the translator off the borrowed clock", clockEl && clockEl._attrs["data-i18n-skip"] === "");
+
+send({ t: "mp-clockrole", host: true });
+ok(
+  "gives the banner back when this machine becomes the room clock",
+  banner.style.visibility === "" && clockEl.style.display === "none"
+);
 
 /* disable */
 send({ t: "mp-disable" });

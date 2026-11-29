@@ -43,6 +43,13 @@
   var pushOrig = null;
   var fxPool = []; /* muzzle flashes / tracers for friends' shots */
   var fxCtors = null;
+  var clockNode = null; /* the game's own "wave in mm:ss" banner text */
+  var clockDiv = null; /* our host-authoritative replacement for it */
+  var clockIsHost = false;
+  var clockLeft = -1; /* seconds left, as the host sees them */
+  var clockLeftAt = 0;
+  var lastClockTick = 0;
+  var clockClean = true;
   var menuUiHidden = false;
   var menuUiWant = false; /* what the parent asked for, even before it was possible */
   var menuUiEl = null; /* the menu chrome we hid, so we can bring it back */
@@ -468,6 +475,91 @@
     fxPool.length = 0;
   }
 
+  /* ------------------------------------------------- one clock for the room */
+
+  /* Each machine runs its own wave countdown, so two players can read different
+   * times. The host's banner is the room's clock: the host scrapes its own
+   * "wave in mm:ss" text and broadcasts it, and everyone else hides that text
+   * and draws the host's time in the same spot instead. */
+  function pad2(n) {
+    n = Math.max(0, Math.floor(n));
+    return (n < 10 ? "0" : "") + n;
+  }
+
+  function findClockNode() {
+    try {
+      if (clockNode && clockNode.parentNode && /\d{1,2}:\d{2}/.test(clockNode.textContent || "")) {
+        return clockNode;
+      }
+      clockNode = null;
+      var nodes = document.querySelectorAll("*");
+      for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        if (!el || (el.children && el.children.length > 2)) continue;
+        var t = el.textContent || "";
+        if (t.length > 64) continue;
+        if (/\d{1,2}:\d{2}/.test(t) && (/จะมาใน/.test(t) || /WAVE|INCOMING|IN /.test(t))) {
+          clockNode = el;
+          return el;
+        }
+      }
+    } catch (e) {}
+    return clockNode;
+  }
+
+  function clockCleanup() {
+    if (clockNode) {
+      try {
+        clockNode.style.visibility = "";
+      } catch (e) {}
+    }
+    if (clockDiv) clockDiv.style.display = "none";
+    clockNode = null;
+    clockLeft = -1;
+    clockClean = true;
+  }
+
+  function clockTick(nowMs) {
+    if (screen !== "playing") {
+      if (!clockClean) clockCleanup();
+      return;
+    }
+    if (nowMs - lastClockTick < (clockIsHost ? 2000 : 250)) return;
+    lastClockTick = nowMs;
+    var node = findClockNode();
+    if (clockIsHost) {
+      if (node) {
+        var m = /(\d{1,2}):(\d{2})/.exec(node.textContent || "");
+        if (m) post({ t: "mp-clock", left: +m[1] * 60 + +m[2] });
+      }
+      return;
+    }
+    if (clockLeft < 0 || !node) return;
+    clockClean = false;
+    try {
+      node.style.visibility = "hidden";
+    } catch (e) {}
+    if (!clockDiv) {
+      ensureOverlay();
+      if (!overlay) return;
+      clockDiv = document.createElement("div");
+      clockDiv.className = "mp-clock";
+      clockDiv.setAttribute("data-i18n-skip", "");
+      overlay.appendChild(clockDiv);
+    }
+    try {
+      var r = node.getBoundingClientRect();
+      clockDiv.style.left = r.left + r.width / 2 + "px";
+      clockDiv.style.top = r.top + "px";
+    } catch (e) {}
+    var left = clockLeft - (nowMs - clockLeftAt) / 1000;
+    if (left < 0) left = 0;
+    var txt = pad2(left / 60) + ":" + pad2(left % 60);
+    var base = (node.textContent || "").replace(/\d{1,2}:\d{2}/, "@@");
+    clockDiv.textContent = base.indexOf("@@") >= 0 ? base.replace("@@", txt) : txt;
+    clockDiv.style.display = "block";
+  }
+
   /* Click a menu button by its visible label. Labels are matched against both
    * the English source text and whatever the runtime translator turned it into,
    * and the most specific match wins (a mode card, not the grid holding all
@@ -586,7 +678,11 @@
       ".mp-tag i{display:inline-block;width:6px;height:6px;border-radius:50%;" +
       "background:#e23b3b;margin-right:5px;vertical-align:1px;box-shadow:0 0 6px #e23b3b}" +
       ".mp-tag em{display:block;font:400 10px/1.3 'Kanit',sans-serif;font-style:normal;" +
-      "color:#ffd7a8;opacity:.9}";
+      "color:#ffd7a8;opacity:.9}" +
+      ".mp-clock{position:absolute;transform:translate(-50%,0);white-space:nowrap;" +
+      "font:600 15px/1.3 'Kanit','Noto Sans Thai',sans-serif;color:#fff;" +
+      "text-shadow:0 1px 3px #000,0 0 10px rgba(0,0,0,.9);padding:2px 10px;" +
+      "background:rgba(10,6,6,.6);border:1px solid rgba(190,40,40,.5);border-radius:3px}";
     document.head.appendChild(styleEl);
   }
 
@@ -1072,6 +1168,7 @@
             parkAllies();
           }
           updateFx();
+          clockTick(nowMs);
         }
       }
     } catch (e) {
@@ -1103,6 +1200,8 @@
         case "mp-disable":
           enabled = false;
           coOp = false;
+          clockIsHost = false;
+          clockCleanup();
           clearRemotes();
           dropPreview();
           stopPushWatch();
@@ -1112,6 +1211,14 @@
           setMenuUi(false);
           scores.clear();
           lastCharSig = "";
+          break;
+        case "mp-clockrole":
+          clockIsHost = !!d.host;
+          clockCleanup();
+          break;
+        case "mp-clockset":
+          clockLeft = typeof d.left === "number" && d.left >= 0 ? d.left : -1;
+          clockLeftAt = performance.now();
           break;
         case "mp-coop":
           coOp = !!d.on;
