@@ -265,6 +265,8 @@ export default function App() {
   const goActionRef = useRef<any>(null);
   const wcRef = useRef<any>(null);
   const wtRef = useRef<any>(null);
+  const enRef = useRef<any>(null);
+  const kdRef = useRef<any>(null);
   const clkRef = useRef<any>(null);
   const clkPending = useRef<Record<string, number>>({});
   const clkOffset = useRef<Record<string, number>>({});
@@ -364,6 +366,20 @@ export default function App() {
         if (roomRef.current && wcRef.current && typeof d.left === "number") {
           try {
             const res = wcRef.current.send({ left: d.left });
+            if (res && typeof res.catch === "function") res.catch(() => {});
+          } catch (e) {}
+        }
+      } else if (d.t === "mp-en") {
+        if (roomRef.current && enRef.current && Array.isArray(d.list)) {
+          try {
+            const res = enRef.current.send({ list: d.list });
+            if (res && typeof res.catch === "function") res.catch(() => {});
+          } catch (e) {}
+        }
+      } else if (d.t === "mp-kill") {
+        if (roomRef.current && kdRef.current && typeof d.seq === "number") {
+          try {
+            const res = kdRef.current.send({ seq: d.seq });
             if (res && typeof res.catch === "function") res.catch(() => {});
           } catch (e) {}
         }
@@ -550,6 +566,8 @@ export default function App() {
     goActionRef.current = null;
     wcRef.current = null;
     wtRef.current = null;
+    enRef.current = null;
+    kdRef.current = null;
     clkRef.current = null;
     clkPending.current = {};
     clkOffset.current = {};
@@ -613,6 +631,16 @@ export default function App() {
         const wc = r.makeAction<{ left: number }>("wc");
         const wt = r.makeAction<{ h: number; rt: number; cd: number; wv: number; wt: number; ph: string }>("wt");
         wtRef.current = wt;
+        const en = r.makeAction<{ list: number[][] }>("en");
+        const kd = r.makeAction<{ seq: number }>("kd");
+        enRef.current = en;
+        kdRef.current = kd;
+        en.onMessage((msg: any) => {
+          if (msg && Array.isArray(msg.list)) postToGame({ t: "mp-en", list: msg.list });
+        });
+        kd.onMessage((msg: any) => {
+          if (msg && typeof msg.seq === "number") postToGame({ t: "mp-kill", seq: msg.seq });
+        });
         wt.onMessage((msg: any) => {
           if (msg && typeof msg.h === "number" && typeof msg.rt === "number") {
             postToGame({ t: "mp-timeset", h: msg.h, rt: msg.rt, cd: msg.cd, wv: msg.wv, wt: msg.wt, ph: msg.ph });
