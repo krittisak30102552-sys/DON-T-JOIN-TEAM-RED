@@ -50,6 +50,13 @@ function element(tag = "div") {
     className: "",
     textContent: "",
     _attrs: {},
+    _listeners: {},
+    addEventListener(t, fn) {
+      (this._listeners[t] ||= []).push(fn);
+    },
+    click() {
+      (this._listeners.click || []).forEach((fn) => fn({ stopPropagation() {}, preventDefault() {} }));
+    },
     setAttribute(k, v) {
       this._attrs[k] = v;
     },
@@ -57,6 +64,12 @@ function element(tag = "div") {
       c.parentNode = this;
       this.children.push(c);
       return c;
+    },
+    add(c) {
+      return this.appendChild(c);
+    },
+    remove(c) {
+      return this.removeChild(c);
     },
     removeChild(c) {
       this.children = this.children.filter((x) => x !== c);
@@ -926,6 +939,99 @@ fakeAlly2.update(gameMock, 0.016);
 gameFrame();
 gameMock.spawnEnemy();
 ok("the next run starts its spawn order over", gameMock.enemies[3].__mpSeq === 1);
+
+/* ------------------------- the engineer kit on every rig */
+gameFrame();
+ok("dresses your own character in the engineer kit", playerRig.userData.__mpKit === 1);
+ok(
+  "the kit is bolted on: goggles, apron, band, pouches, gloves",
+  playerRig.root.children.length >= 7,
+  `${playerRig.root.children.length} parts`
+);
+const kitCount = playerRig.root.children.length;
+gameFrame();
+ok("never dresses the same rig twice", playerRig.root.children.length === kitCount);
+
+/* ------------------------- everything on the floor, tidied */
+const mkPick = (kind, x, z) => ({
+  kind,
+  pos: { x, y: 0.2, z, set(a, b, c) { this.x = a; this.y = b; this.z = c; } },
+});
+gameMock.pickups = [
+  mkPick("med", 3.1, 0.4),
+  mkPick("ammo", -2.2, 5.5),
+  mkPick("med", 8.8, -1.2),
+  mkPick("ammo", 0.5, -6.6),
+  mkPick("med", -4.4, -3.3),
+  mkPick("ammo", 6.6, 2.2),
+  mkPick("med", 1.1, 7.7),
+  mkPick("ammo", -7.7, 0.9),
+];
+const meanX = gameMock.pickups.reduce((a, p) => a + p.pos.x, 0) / 8;
+nowMs += 2100;
+gameFrame();
+const rows = {};
+gameMock.pickups.forEach((p) => {
+  const z = Math.round(p.pos.z * 1000) / 1000;
+  (rows[z] ||= []).push(p);
+});
+const rowZs = Object.keys(rows).map(Number).sort((a, b) => a - b);
+const row0 = rows[rowZs[0]].slice().sort((a, b) => a.pos.x - b.pos.x);
+const row1 = rows[rowZs[1]].slice().sort((a, b) => a.pos.x - b.pos.x);
+ok("sorts the floor loot into rows of six", rowZs.length === 2 && row0.length === 6 && row1.length === 2);
+ok(
+  "rows are spaced like a shelf, not a dump",
+  Math.abs(row0[1].pos.x - row0[0].pos.x - 0.75) < 1e-9 &&
+    Math.abs(row1[1].pos.x - row1[0].pos.x - 0.75) < 1e-9 &&
+    Math.abs(rowZs[1] - rowZs[0] - 0.75) < 1e-9
+);
+ok(
+  "the pile stays where it was (centre kept)",
+  Math.abs(gameMock.pickups.reduce((a, p) => a + p.pos.x, 0) / 8 - meanX) < 1e-9
+);
+ok(
+  "same kinds stand together",
+  row0.slice(0, 4).every((p) => p.kind === "ammo") && row0.slice(4).every((p) => p.kind === "med")
+);
+
+/* ------------------------- skip ahead, but only together */
+send({ t: "mp-peers", n: 1 });
+send({ t: "mp-clockrole", host: true });
+gameMock.phase = "prep";
+gameMock.countdown = 55;
+gameMock.wave = 1;
+nowMs += 300;
+gameFrame();
+const voteBtn = overlay.children.find((c) => c.className === "mp-vote");
+ok("shows the room a skip button during a run", !!voteBtn && voteBtn.style.display === "block");
+ok("the vote starts empty", /0\/2/.test(voteBtn.textContent || ""), voteBtn.textContent);
+posted.length = 0;
+voteBtn.click();
+ok(
+  "your tap is broadcast as a vote",
+  posted.some((m) => m.t === "mp-voteout" && m.vid === 2 && m.v === 1)
+);
+send({ t: "mp-vote", peer: "px", vid: 2, v: 1 });
+gameFrame();
+ok("when the last player votes, the host skips the prep", gameMock.countdown === 0);
+nowMs += 300;
+gameFrame();
+ok("the vote resets after it fires", /0\/2/.test(voteBtn.textContent || ""), voteBtn.textContent);
+
+gameMock.phase = "wave";
+const skipMe = mkEnemy();
+skipMe.__mpSeq = 40;
+gameMock.enemies.push(skipMe);
+gameMock.spawnQ = [{}, {}];
+nowMs += 300;
+gameFrame();
+voteBtn.click();
+send({ t: "mp-vote", peer: "px", vid: 3, v: 1 });
+gameFrame();
+ok(
+  "a full vote clears a running wave for everyone",
+  skipMe.hp === 0 && gameMock.spawnQ.length === 0
+);
 
 /* disable */
 send({ t: "mp-disable" });

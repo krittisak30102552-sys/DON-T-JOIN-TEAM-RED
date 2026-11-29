@@ -267,6 +267,7 @@ export default function App() {
   const wtRef = useRef<any>(null);
   const enRef = useRef<any>(null);
   const kdRef = useRef<any>(null);
+  const vtRef = useRef<any>(null);
   const clkRef = useRef<any>(null);
   const clkPending = useRef<Record<string, number>>({});
   const clkOffset = useRef<Record<string, number>>({});
@@ -376,6 +377,13 @@ export default function App() {
             if (res && typeof res.catch === "function") res.catch(() => {});
           } catch (e) {}
         }
+      } else if (d.t === "mp-voteout") {
+        if (roomRef.current && vtRef.current && typeof d.vid === "number") {
+          try {
+            const res = vtRef.current.send({ vid: d.vid, v: d.v });
+            if (res && typeof res.catch === "function") res.catch(() => {});
+          } catch (e) {}
+        }
       } else if (d.t === "mp-kill") {
         if (roomRef.current && kdRef.current && typeof d.seq === "number") {
           try {
@@ -405,6 +413,11 @@ export default function App() {
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, []);
+
+  /* the bridge's skip-vote button needs to know how many players there are */
+  useEffect(() => {
+    postToGame({ t: "mp-peers", n: peersRef.current.size });
+  }, [peers, postToGame]);
 
   /* the host's wave banner is the clock of the whole room */
   useEffect(() => {
@@ -568,6 +581,7 @@ export default function App() {
     wtRef.current = null;
     enRef.current = null;
     kdRef.current = null;
+    vtRef.current = null;
     clkRef.current = null;
     clkPending.current = {};
     clkOffset.current = {};
@@ -640,6 +654,13 @@ export default function App() {
         });
         kd.onMessage((msg: any) => {
           if (msg && typeof msg.seq === "number") postToGame({ t: "mp-kill", seq: msg.seq });
+        });
+        const vt = r.makeAction<{ vid: number; v: number }>("vt");
+        vtRef.current = vt;
+        vt.onMessage((msg: any, ctx: any) => {
+          if (msg && typeof msg.vid === "number") {
+            postToGame({ t: "mp-vote", peer: ctx.userId, vid: msg.vid, v: msg.v });
+          }
         });
         wt.onMessage((msg: any) => {
           if (msg && typeof msg.h === "number" && typeof msg.rt === "number") {
