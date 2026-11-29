@@ -241,6 +241,7 @@ function sanitizePlayerSnapshot(value: unknown): {
   const s = sanitizeRigState(source.s);
   if (s) snapshot.s = s;
   if (typeof source.f === "boolean") snapshot.f = source.f;
+  else if (source.f === 0 || source.f === 1) snapshot.f = source.f === 1;
   return snapshot;
 }
 
