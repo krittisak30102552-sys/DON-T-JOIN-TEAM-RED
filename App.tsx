@@ -351,6 +351,10 @@ export default function App() {
     const ids = [selfId, ...peers.map((p) => p.id)].filter(Boolean).sort();
     return ids[0] || "";
   }, [selfId, peers]);
+  const hostIdRef = useRef("");
+  const selfIdRef = useRef("");
+  hostIdRef.current = hostId;
+  selfIdRef.current = selfId;
   const iAmHost = !!selfId && hostId === selfId;
   const everyoneReady = peers.length > 0 && peers.every((p) => p.ready) && ready;
 
@@ -480,10 +484,19 @@ export default function App() {
           } catch (e) {}
         }
       } else if (d.t === "mp-time") {
-        /* our game is the room clock: ship the whole timeline to every peer */
-        if (roomRef.current && wtRef.current && typeof d.h === "number") {
+        /* Only the elected host may publish the room timeline. */
+        if (
+          roomRef.current &&
+          wtRef.current &&
+          selfIdRef.current &&
+          selfIdRef.current === hostIdRef.current &&
+          typeof d.h === "number"
+        ) {
           try {
-            const res = wtRef.current.send({ h: d.h, rt: d.rt, cd: d.cd, wv: d.wv, wt: d.wt, ph: d.ph });
+            const res = wtRef.current.send({
+              h: d.h, rt: d.rt, cd: d.cd, wv: d.wv, wt: d.wt, ph: d.ph,
+              at: typeof d.at === "number" ? d.at : undefined,
+            });
             if (res && typeof res.catch === "function") res.catch(() => {});
           } catch (e) {}
         }
@@ -741,7 +754,7 @@ export default function App() {
         const ch = r.makeAction<string>("c");
         const go = r.makeAction<{ mode: string; char: string; at: number }>("go");
         const wc = r.makeAction<{ left: number }>("wc");
-        const wt = r.makeAction<{ h: number; rt: number; cd: number; wv: number; wt: number; ph: string }>("wt");
+        const wt = r.makeAction<{ h: number; rt: number; cd: number; wv: number; wt: number; ph: string; at?: number }>("wt");
         wtRef.current = wt;
         const en = r.makeAction<{ list: number[][] }>("en");
         const kd = r.makeAction<{ seq: number }>("kd");
@@ -782,9 +795,19 @@ export default function App() {
             postToGame({ t: "mp-vote", peer: ctx.userId, vid: msg.vid, v: msg.v });
           }
         });
-        wt.onMessage((msg: any) => {
+        wt.onMessage((msg: any, ctx: any) => {
+          /* Ignore competing timelines from anyone other than the elected host. */
+          if (!ctx || ctx.userId !== hostIdRef.current) return;
           if (msg && typeof msg.h === "number" && typeof msg.rt === "number") {
-            postToGame({ t: "mp-timeset", h: msg.h, rt: msg.rt, cd: msg.cd, wv: msg.wv, wt: msg.wt, ph: msg.ph });
+            const offset = clkOffset.current[ctx.userId];
+            const localAt = typeof msg.at === "number" && typeof offset === "number"
+              ? msg.at - offset
+              : undefined;
+            postToGame({
+              t: "mp-timeset",
+              h: msg.h, rt: msg.rt, cd: msg.cd, wv: msg.wv, wt: msg.wt, ph: msg.ph,
+              at: localAt,
+            });
           }
         });
         const clk = r.makeAction<{ t0: number; t1?: number }>("clk");
