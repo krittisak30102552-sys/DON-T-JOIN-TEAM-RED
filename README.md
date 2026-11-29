@@ -1,5 +1,5 @@
 # DON'T JOIN TEAM RED
-
+👉 <https://krittisak30102552-sys.github.io/DON-T-JOIN-TEAM-RED/>
 เกมเอาชีวิตรอดแนว 3D Third-Person Survival Horror และป้องกันฐานในพื้นที่ Gorge
 
 ## วิธีเล่น
@@ -71,7 +71,7 @@
 
 หลัง deploy สำเร็จ เกมจะเล่นได้ที่:
 
-👉 <https://krittisak30102552-sys.github.io/DON-T-JOIN-TEAM-RED/>
+
 
 > **ต้องตั้งค่าหนึ่งครั้งก่อน:** เปิด <https://github.com/krittisak30102552-sys/DON-T-JOIN-TEAM-RED/settings/pages>
 > แล้วตั้ง **Build and deployment → Source = GitHub Actions** จากนั้นกด **Re-run jobs** ของ workflow
