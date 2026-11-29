@@ -715,7 +715,9 @@
    * and write it back, so "pause" never freezes the night for anybody. */
   function sendTime(nowMs) {
     if (!clockIsHost || !gameRef) return;
-    if (nowMs - lastTimePost < 1000) return;
+    /* A more frequent heartbeat prevents a guest from drifting for a full
+     * second when packets are delayed or a host role has just changed. */
+    if (nowMs - lastTimePost < 400) return;
     lastTimePost = nowMs;
     hostTime = {
       h: num(gameRef.hours),
@@ -726,17 +728,24 @@
       ph: String(gameRef.phase)
     };
     hostTimeAt = nowMs;
-    post({ t: "mp-time", h: hostTime.h, rt: hostTime.rt, cd: hostTime.cd, wv: hostTime.wv, wt: hostTime.wt, ph: hostTime.ph });
+    post({
+      t: "mp-time",
+      h: hostTime.h,
+      rt: hostTime.rt,
+      cd: hostTime.cd,
+      wv: hostTime.wv,
+      wt: hostTime.wt,
+      ph: hostTime.ph,
+      at: Date.now()
+    });
   }
 
-  /* Guests: live on the host's timeline. Written every frame from the last
-   * snapshot plus elapsed wall time, so the clock, the wave countdown and the
-   * spawn schedule stay glued to the host between packets — and keep running
-   * through pauses, because this runs on our own animation frame. */
+  /* Guests use the host's authoritative timeline, including while a local
+   * pause panel or a cutscene is open. The snapshot age is accounted for when
+   * the packet arrives, so network delay does not become clock drift. */
   function followTime(nowMs) {
     if (!gameRef || !hostTime) return;
-    if (nowMs < skipGrace) return; /* the wave-end flow owns the game right now */
-    if (gameRef.panel || gameRef.cutscene) return; /* let panels finish cleanly */
+    if (nowMs < skipGrace) return; /* let the game's wave-end flow finish */
     var el = (nowMs - hostTimeAt) / 1000;
     if (!(el >= 0)) el = 0;
     if (!clockIsHost) applyTime(gameRef, hostTime, el);
@@ -1979,6 +1988,11 @@
           break;
         case "mp-clockrole":
           clockIsHost = !!d.host;
+          /* Discard any snapshot from a previous host before adopting the new
+           * deterministic room leader. The new host sends immediately. */
+          hostTime = null;
+          hostTimeAt = 0;
+          lastTimePost = 0;
           clockCleanup();
           break;
         case "mp-clockset":
@@ -2082,7 +2096,15 @@
               wt: typeof d.wt === "number" ? d.wt : 0,
               ph: typeof d.ph === "string" ? d.ph : "prep"
             };
-            hostTimeAt = performance.now();
+            var receivedAt = performance.now();
+            if (typeof d.at === "number" && isFinite(d.at)) {
+              var packetAge = Date.now() - d.at;
+              /* Avoid poisoning the monotonic clock if a peer has a bad wall clock. */
+              if (isFinite(packetAge) && packetAge >= 0 && packetAge <= 5000) {
+                receivedAt -= packetAge;
+              }
+            }
+            hostTimeAt = receivedAt;
           }
           break;
         case "mp-coop":
