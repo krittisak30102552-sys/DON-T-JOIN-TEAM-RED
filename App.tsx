@@ -283,6 +283,7 @@ export default function App() {
   const screenRef = useRef("loading");
   const clickResolvers = useRef<Record<string, (v: { ok: boolean; screen: string }) => void>>({});
   const lineId = useRef(0);
+  const lastChatSentAt = useRef(0);
   const logRef = useRef<HTMLDivElement>(null);
 
   nameRef.current = name.trim() || "ผู้รอดชีวิต";
@@ -774,8 +775,16 @@ export default function App() {
           });
         });
 
-        ch.onMessage((text: any, ctx: any) => {
-          pushLine({ from: peerName(ctx.userId), text: String(text).slice(0, 200) });
+        const incomingChatAt = new Map<string, number>();
+        ch.onMessage((message: any, ctx: any) => {
+          if (typeof message !== "string") return;
+          const clean = message.trim().slice(0, 200);
+          if (!clean) return;
+          const now = Date.now();
+          const last = incomingChatAt.get(ctx.userId) || 0;
+          if (now - last < 250) return;
+          incomingChatAt.set(ctx.userId, now);
+          pushLine({ from: peerName(ctx.userId), text: clean });
         });
 
         go.onMessage((data: any, ctx: any) => {
@@ -821,6 +830,7 @@ export default function App() {
         });
 
         r.onUserLeave(({ userId }: any) => {
+          incomingChatAt.delete(userId);
           dropPeer(userId);
           postToGame({ t: "mp-leave", id: userId });
           pushLine({ from: "", text: "ผู้เล่นออกจากห้อง", sys: true });
@@ -926,17 +936,30 @@ export default function App() {
     beginCountdown(mode, myChar, at);
   }, [beginCountdown, busy, iAmHost, mode, myChar, peers]);
 
-  const sendChat = useCallback(() => {
-    const text = draft.trim();
+  const sendChat = useCallback(async () => {
+    const text = draft.trim().slice(0, 200);
     if (!text) return;
-    if (chatActionRef.current) {
-      try {
-        const res = chatActionRef.current.send(text.slice(0, 200));
-        if (res && typeof res.catch === "function") res.catch(() => {});
-      } catch (e) {}
+    const action = chatActionRef.current;
+    if (!action) {
+      setHint("ยังไม่ได้เชื่อมต่อห้อง — ข้อความยังไม่ถูกส่ง");
+      return;
     }
-    pushLine({ from: nameRef.current, text: text.slice(0, 200), mine: true });
-    setDraft("");
+    const sentAt = Date.now();
+    const waitMs = 700 - (sentAt - lastChatSentAt.current);
+    if (waitMs > 0) {
+      setHint("ส่งข้อความถัดไปได้ในอีก " + (waitMs / 1000).toFixed(1) + " วินาที");
+      return;
+    }
+    lastChatSentAt.current = sentAt;
+    try {
+      await action.send(text);
+      pushLine({ from: nameRef.current, text, mine: true });
+      setDraft("");
+      setHint("");
+    } catch (e) {
+      if (lastChatSentAt.current === sentAt) lastChatSentAt.current = 0;
+      setHint("ส่งข้อความไม่สำเร็จ — ลองอีกครั้ง");
+    }
   }, [draft, pushLine]);
 
   const copyCode = useCallback(async () => {
