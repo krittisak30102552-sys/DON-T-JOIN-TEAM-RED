@@ -43,6 +43,12 @@
   var pushOrig = null;
   var fxPool = []; /* muzzle flashes / tracers for friends' shots */
   var fxCtors = null;
+  var gameRef = null; /* the live game instance, caught through the squad list */
+  var gameHooked = false;
+  var hostTime = null; /* the room timeline exactly as the host's game reports it */
+  var hostTimeAt = 0;
+  var lastTimePost = 0;
+  var spotCtorCache = null;
   var clockNode = null; /* the game's own "wave in mm:ss" banner text */
   var clockDiv = null; /* our host-authoritative replacement for it */
   var clockIsHost = false;
@@ -475,6 +481,146 @@
     fxPool.length = 0;
   }
 
+  /* --------------------------------------- the room runs on one timeline */
+
+  /* Every machine simulates its own night, so any pause, hitch or late start
+   * drifts that machine's clock forever (the HUD clock is pure sim time:
+   * `hours += dt/60`). The engine instance is module-private, but it hands
+   * ITSELF to every squad member each tick (`ally.update(game, dt)`), and the
+   * squad array is already ours through the push watch — so wrap the squad
+   * prototype once and the game walks right in. */
+  function watchGame() {
+    if (gameHooked || !alliesArr || !alliesArr.length) return;
+    try {
+      var proto = null;
+      for (var i = 0; i < alliesArr.length; i++) {
+        var pp = alliesArr[i] && Object.getPrototypeOf(alliesArr[i]);
+        if (pp && typeof pp.update === "function") {
+          proto = pp;
+          break;
+        }
+      }
+      if (!proto || typeof proto.update !== "function") return;
+      var orig = proto.update;
+      proto.update = function (g) {
+        if (g && g.enemies && g.hours !== undefined && g.phase !== undefined) {
+          gameRef = g;
+          try {
+            window.__game = g;
+          } catch (e2) {}
+        }
+        return orig.apply(this, arguments);
+      };
+      gameHooked = true;
+    } catch (e) {}
+  }
+
+  function applyTime(g, ht, el) {
+    try {
+      g.runTime = ht.rt + el;
+      g.hours = (ht.h + el / 60) % 24;
+      g.phase = ht.ph;
+      g.wave = ht.wv;
+      g.countdown = Math.max(0, ht.cd - el);
+      g.waveT = ht.wt + el;
+    } catch (e) {}
+  }
+
+  /* Host: this machine's game IS the room clock — snapshot it once a second.
+   * While the host's own sim is paused (Esc / panel) keep the snapshot ticking
+   * and write it back, so "pause" never freezes the night for anybody. */
+  function sendTime(nowMs) {
+    if (!clockIsHost || !gameRef) return;
+    if (nowMs - lastTimePost < 1000) return;
+    lastTimePost = nowMs;
+    hostTime = {
+      h: num(gameRef.hours),
+      rt: num(gameRef.runTime),
+      cd: num(gameRef.countdown),
+      wv: gameRef.wave | 0,
+      wt: num(gameRef.waveT),
+      ph: String(gameRef.phase)
+    };
+    hostTimeAt = nowMs;
+    post({ t: "mp-time", h: hostTime.h, rt: hostTime.rt, cd: hostTime.cd, wv: hostTime.wv, wt: hostTime.wt, ph: hostTime.ph });
+  }
+
+  /* Guests: live on the host's timeline. Written every frame from the last
+   * snapshot plus elapsed wall time, so the clock, the wave countdown and the
+   * spawn schedule stay glued to the host between packets — and keep running
+   * through pauses, because this runs on our own animation frame. */
+  function followTime(nowMs) {
+    if (!gameRef || !hostTime) return;
+    var el = (nowMs - hostTimeAt) / 1000;
+    if (!(el >= 0)) el = 0;
+    if (!clockIsHost) applyTime(gameRef, hostTime, el);
+    else if (gameRef.paused || gameRef.panel) applyTime(gameRef, hostTime, el);
+  }
+
+  /* --------------------------------------------- friends' flashlights */
+
+  function spotCtor() {
+    if (spotCtorCache) return spotCtorCache;
+    try {
+      if (window.__THREE__ && window.__THREE__.SpotLight) return (spotCtorCache = window.__THREE__.SpotLight);
+    } catch (e) {}
+    try {
+      scene.traverse(function (o) {
+        if (!spotCtorCache && o.isSpotLight && o.constructor) spotCtorCache = o.constructor;
+      });
+    } catch (e) {}
+    return spotCtorCache;
+  }
+
+  function dropFlash(rec) {
+    if (!rec || !rec.flash) return;
+    try {
+      if (rec.flash.parent) rec.flash.parent.remove(rec.flash);
+      if (rec.flash.target && rec.flash.target.parent) rec.flash.target.parent.remove(rec.flash.target);
+    } catch (e) {}
+    rec.flash = null;
+  }
+
+  /* The game lights your own torch with a SpotLight it owns; friends' states
+   * carry nothing about it, so we ship an on/off flag and rebuild the same
+   * light on their rig — a night walk should look like a night walk. */
+  function setFlash(rec) {
+    if (!rec || !rec.rig || !rec.rig.root) return;
+    var on = !!rec.f && screen === "playing";
+    if (!on) {
+      if (rec.flash) {
+        try {
+          rec.flash.intensity = 0;
+        } catch (e) {}
+      }
+      return;
+    }
+    if (!rec.flash) {
+      var Ctor = spotCtor();
+      if (!Ctor || !scene) return;
+      try {
+        var L = new Ctor(0xfff2d0, 90, 34, 0.62, 0.45, 1.4);
+        if (!L.target) L.target = { position: { x: 0, y: 0, z: 0, set: function (x, y, z) { this.x = x; this.y = y; this.z = z; } } };
+        scene.add(L);
+        try {
+          if (L.target && !L.target.parent) scene.add(L.target);
+        } catch (e) {}
+        rec.flash = L;
+      } catch (e) {
+        return;
+      }
+    }
+    var p = rec.rig.root.position;
+    var yaw = rec.rig.root.rotation && typeof rec.rig.root.rotation.y === "number" ? rec.rig.root.rotation.y : 0;
+    try {
+      rec.flash.intensity = 90;
+      rec.flash.position.set(p.x, p.y + 1.5, p.z);
+      if (rec.flash.target && rec.flash.target.position) {
+        rec.flash.target.position.set(p.x + Math.sin(yaw) * 12, p.y + 1.1, p.z + Math.cos(yaw) * 12);
+      }
+    } catch (e) {}
+  }
+
   /* ------------------------------------------------- one clock for the room */
 
   /* Each machine runs its own wave countdown, so two players can read different
@@ -521,6 +667,11 @@
 
   function clockTick(nowMs) {
     if (screen !== "playing") {
+      if (!clockClean) clockCleanup();
+      return;
+    }
+    if (!clockIsHost && gameRef) {
+      /* the guest's own banner already shows the host's time now */
       if (!clockClean) clockCleanup();
       return;
     }
@@ -654,6 +805,8 @@
         pose: typeof st.pose === "string" ? st.pose : null
       }
     };
+
+    msg.f = !!(gameRef && gameRef.flashOn) ? 1 : 0;
 
     var sig = charId + "|" + color + "|" + weapon;
     if (sig !== lastCharSig) {
@@ -836,6 +989,7 @@
     try {
       if (rec.tag && rec.tag.parentNode) rec.tag.parentNode.removeChild(rec.tag);
     } catch (e) {}
+    dropFlash(rec);
   }
 
   function clearRemotes() {
@@ -999,6 +1153,7 @@
     try {
       if (rec.tag && rec.tag.parentNode) rec.tag.parentNode.removeChild(rec.tag);
     } catch (e) {}
+    dropFlash(rec);
   }
 
   function orderedIds() {
@@ -1106,6 +1261,7 @@
       try {
         rig.update(dt, st);
       } catch (e) {}
+      setFlash(rec);
       /* Only show co-op avatars once the local player is really there — during a
        * loading screen no playable rig is animated and the scene is not ours. */
       var show = !!selfRig || (lobby && !!cam);
@@ -1165,7 +1321,10 @@
           updateRemotes(dt, nowMs);
           if (coOp && screen === "playing") {
             if (!alliesArr && !pushWatch) installPushWatch();
+            watchGame();
             parkAllies();
+            followTime(nowMs); /* write first … */
+            sendTime(nowMs); /* … so the host's snapshot is never stale */
           }
           updateFx();
           clockTick(nowMs);
@@ -1201,6 +1360,8 @@
           enabled = false;
           coOp = false;
           clockIsHost = false;
+          hostTime = null;
+          gameRef = null;
           clockCleanup();
           clearRemotes();
           dropPreview();
@@ -1220,8 +1381,28 @@
           clockLeft = typeof d.left === "number" && d.left >= 0 ? d.left : -1;
           clockLeftAt = performance.now();
           break;
+        case "mp-timeset":
+          if (typeof d.h === "number" && typeof d.rt === "number") {
+            hostTime = {
+              h: d.h,
+              rt: d.rt,
+              cd: typeof d.cd === "number" ? d.cd : 0,
+              wv: d.wv | 0,
+              wt: typeof d.wt === "number" ? d.wt : 0,
+              ph: typeof d.ph === "string" ? d.ph : "prep"
+            };
+            hostTimeAt = performance.now();
+          }
+          break;
         case "mp-coop":
           coOp = !!d.on;
+          if (!coOp) {
+            hostTime = null;
+            gameRef = null;
+            remotes.forEach(function (r) {
+              dropFlash(r);
+            });
+          }
           if (!coOp) {
             stopPushWatch();
             releaseAllies();
@@ -1272,6 +1453,7 @@
               rec.tRy = num(d.ry);
             }
             if (d.s) rec.st = d.s;
+            rec.f = !!d.f;
             if (d.char) applyChar(rec, d.char);
             rec.seen = performance.now();
           }
