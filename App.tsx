@@ -268,6 +268,7 @@ export default function App() {
   const enRef = useRef<any>(null);
   const kdRef = useRef<any>(null);
   const vtRef = useRef<any>(null);
+  const shRef = useRef<any>(null);
   const clkRef = useRef<any>(null);
   const clkPending = useRef<Record<string, number>>({});
   const clkOffset = useRef<Record<string, number>>({});
@@ -374,6 +375,13 @@ export default function App() {
         if (roomRef.current && enRef.current && Array.isArray(d.list)) {
           try {
             const res = enRef.current.send({ list: d.list });
+            if (res && typeof res.catch === "function") res.catch(() => {});
+          } catch (e) {}
+        }
+      } else if (d.t === "mp-shot") {
+        if (roomRef.current && shRef.current && Array.isArray(d.a)) {
+          try {
+            const res = shRef.current.send({ a: d.a, b: d.b });
             if (res && typeof res.catch === "function") res.catch(() => {});
           } catch (e) {}
         }
@@ -582,6 +590,7 @@ export default function App() {
     enRef.current = null;
     kdRef.current = null;
     vtRef.current = null;
+    shRef.current = null;
     clkRef.current = null;
     clkPending.current = {};
     clkOffset.current = {};
@@ -657,6 +666,13 @@ export default function App() {
         });
         const vt = r.makeAction<{ vid: number; v: number }>("vt");
         vtRef.current = vt;
+        const sh = r.makeAction<{ a: number[]; b: number[] }>("sh");
+        shRef.current = sh;
+        sh.onMessage((msg: any) => {
+          if (msg && Array.isArray(msg.a) && Array.isArray(msg.b)) {
+            postToGame({ t: "mp-shot", a: msg.a, b: msg.b });
+          }
+        });
         vt.onMessage((msg: any, ctx: any) => {
           if (msg && typeof msg.vid === "number") {
             postToGame({ t: "mp-vote", peer: ctx.userId, vid: msg.vid, v: msg.v });

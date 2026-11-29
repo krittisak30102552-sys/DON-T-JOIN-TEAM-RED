@@ -61,6 +61,8 @@
   var voteMap = new Map(); /* peer -> {vid, v} */
   var peerCount = 0;
   var lastTidy = 0;
+  var shotBudget = 4; /* tracers posted per frame, so a shotgun never floods */
+  var seqSnap = new Map(); /* seq -> [kind, last position] for kill matching */
   var clockNode = null; /* the game's own "wave in mm:ss" banner text */
   var clockDiv = null; /* our host-authoritative replacement for it */
   var clockIsHost = false;
@@ -428,20 +430,20 @@
     }
   }
 
-  function spawnShot(rec) {
-    if (!scene || !rec || !rec.rig || !rec.rig.root || fxPool.length > 24) return;
-    var root = rec.rig.root;
-    var yaw = root.rotation && typeof root.rotation.y === "number" ? root.rotation.y : 0;
-    var pitch = rec.st && typeof rec.st.pitch === "number" ? rec.st.pitch : 0;
-    var sy = Math.sin(yaw);
-    var cy = Math.cos(yaw);
-    var dy = Math.max(-0.9, Math.min(0.9, -pitch));
-    var cl = Math.sqrt(Math.max(0, 1 - dy * dy));
-    var dx = sy * cl;
-    var dz = cy * cl;
-    var mx = root.position.x + sy * 0.45;
-    var my = root.position.y + 1.35;
-    var mz = root.position.z + cy * 0.45;
+  function spawnShotAB(ax, ay, az, bx, by, bz) {
+    if (!scene || fxPool.length > 24) return;
+    var dx = bx - ax;
+    var dy = by - ay;
+    var dz = bz - az;
+    var len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (!(len > 0.5) || !isFinite(len)) return;
+    dx /= len;
+    dy /= len;
+    dz /= len;
+    var mx = ax;
+    var my = ay;
+    var mz = az;
+    var yaw = Math.atan2(dx, dz);
 
     var flash = fxBox(0.09, 0.09, 0.09, 0xffc46b);
     if (flash) {
@@ -451,7 +453,6 @@
         fxPool.push({ mesh: flash, born: clock, life: 0.07 });
       } catch (e) {}
     }
-    var len = 26;
     var tr = fxBox(0.016, 0.016, len, 0xffe9a8);
     if (tr) {
       try {
@@ -520,6 +521,27 @@
     }
   }
 
+  function wrapTracer(g) {
+    if (!g || g.__mpWrapTracer || typeof g.tracer !== "function") return;
+    g.__mpWrapTracer = true;
+    var oT = g.tracer;
+    g.tracer = function (a, b, col) {
+      try {
+        /* only the local player's own tracers start within arm's reach of us */
+        var root = selfRig && selfRig.root ? selfRig.root.position : null;
+        if (root && a && b && Math.hypot(a.x - root.x, a.z - root.z) < 3 && shotBudget > 0) {
+          shotBudget--;
+          post({
+            t: "mp-shot",
+            a: [Math.round(a.x * 100) / 100, Math.round(a.y * 100) / 100, Math.round(a.z * 100) / 100],
+            b: [Math.round(b.x * 100) / 100, Math.round(b.y * 100) / 100, Math.round(b.z * 100) / 100]
+          });
+        }
+      } catch (e) {}
+      return oT.apply(this, arguments);
+    };
+  }
+
   function wrapSpawns(g) {
     if (!g) return;
     /* wrapped per method: the engine instance appears before every part of
@@ -564,16 +586,37 @@
     if (!g || !g.enemies) return;
     var arr = g.enemies;
     var i, e, seq;
+    var here = new Map();
     for (i = 0; i < arr.length; i++) {
       e = arr[i];
       if (!e || e.__mpSeq === undefined) continue;
       seq = e.__mpSeq;
       var alive = !(e.dead || (typeof e.hp === "number" && e.hp <= 0));
       if (alive && e.__mpBorn === undefined) e.__mpBorn = clock;
+      if (alive) {
+        /* remember where it stood, so a kill can be matched by body too */
+        var ep = enemyPos(e);
+        e.__mpKind = String(e.kind || (e.def && e.def.id) || "");
+        if (ep) e.__mpPos = [ep.x, ep.y, ep.z];
+        seqSnap.set(seq, [e.__mpKind, e.__mpPos || null]);
+      }
       var was = lastAlive.get(seq);
-      if (was === true && !alive) post({ t: "mp-kill", seq: seq });
+      if (was === true && !alive) {
+        post({ t: "mp-kill", seq: seq, kind: e.__mpKind || "", p: e.__mpPos || null });
+      }
       lastAlive.set(seq, alive);
+      here.set(seq, true);
     }
+    /* the engine splices dead monsters straight out of the list — a missing
+     * seq that was alive last frame is a death just the same */
+    lastAlive.forEach(function (wasAlive, goneSeq) {
+      if (wasAlive && !here.has(goneSeq)) {
+        lastAlive.set(goneSeq, false);
+        var sn = seqSnap.get(goneSeq);
+        seqSnap.delete(goneSeq);
+        post({ t: "mp-kill", seq: goneSeq, kind: sn ? sn[0] : "", p: sn ? sn[1] : null });
+      }
+    });
     if (clockIsHost && nowMs - enLastPost >= 250) {
       enLastPost = nowMs;
       var list = [];
@@ -884,12 +927,19 @@
   }
 
   function dropFlash(rec) {
-    if (!rec || !rec.flash) return;
-    try {
-      if (rec.flash.parent) rec.flash.parent.remove(rec.flash);
-      if (rec.flash.target && rec.flash.target.parent) rec.flash.target.parent.remove(rec.flash.target);
-    } catch (e) {}
+    if (!rec) return;
+    var i, m;
+    for (i = 0; i < 3; i++) {
+      m = i === 0 ? rec.flash : i === 1 ? rec.lamp : rec.beam;
+      if (!m) continue;
+      try {
+        if (m.parent) m.parent.remove(m);
+        if (m.target && m.target.parent) m.target.parent.remove(m.target);
+      } catch (e) {}
+    }
     rec.flash = null;
+    rec.lamp = null;
+    rec.beam = null;
   }
 
   /* The game lights your own torch with a SpotLight it owns; friends' states
@@ -904,6 +954,8 @@
           rec.flash.intensity = 0;
         } catch (e) {}
       }
+      if (rec.lamp) rec.lamp.visible = false;
+      if (rec.beam) rec.beam.visible = false;
       return;
     }
     if (!rec.flash) {
@@ -923,13 +975,66 @@
     }
     var p = rec.rig.root.position;
     var yaw = rec.rig.root.rotation && typeof rec.rig.root.rotation.y === "number" ? rec.rig.root.rotation.y : 0;
+    var sy = Math.sin(yaw);
+    var cy = Math.cos(yaw);
     try {
       rec.flash.intensity = 90;
       rec.flash.position.set(p.x, p.y + 1.5, p.z);
       if (rec.flash.target && rec.flash.target.position) {
-        rec.flash.target.position.set(p.x + Math.sin(yaw) * 12, p.y + 1.1, p.z + Math.cos(yaw) * 12);
+        rec.flash.target.position.set(p.x + sy * 12, p.y + 1.1, p.z + cy * 12);
       }
     } catch (e) {}
+    /* …and because a light nobody can see is no light: a torch item in the
+     * hand plus an additive beam cone, so the whole room sees the same glow */
+    if (!rec.lamp) {
+      var lamp = fxBox(0.06, 0.16, 0.06, 0xfff2c0);
+      if (lamp) {
+        try {
+          lamp.name = "mp-lamp";
+          scene.add(lamp);
+          rec.lamp = lamp;
+        } catch (e) {}
+      }
+    }
+    if (!rec.beam) {
+      try {
+        var TH = window.__THREE__;
+        if (TH && TH.CylinderGeometry && TH.MeshBasicMaterial && TH.Mesh) {
+          var bmat = new TH.MeshBasicMaterial({
+            color: 0xffe9b0,
+            transparent: true,
+            opacity: 0.14,
+            depthWrite: false
+          });
+          try {
+            if (TH.AdditiveBlending !== undefined) bmat.blending = TH.AdditiveBlending;
+          } catch (e) {}
+          var beam = new TH.Mesh(new TH.CylinderGeometry(0.05, 0.8, 6.5, 10, 1, true), bmat);
+          beam.name = "mp-beam";
+          scene.add(beam);
+          rec.beam = beam;
+        }
+      } catch (e) {}
+    }
+    var hx = p.x + sy * 0.35;
+    var hy = p.y + 1.45;
+    var hz = p.z + cy * 0.35;
+    if (rec.lamp) {
+      try {
+        rec.lamp.visible = true;
+        rec.lamp.position.set(hx, hy, hz);
+      } catch (e) {}
+    }
+    if (rec.beam) {
+      try {
+        rec.beam.visible = true;
+        rec.beam.position.set(p.x + sy * 3.2, p.y + 1.0, p.z + cy * 3.2);
+        if (rec.beam.quaternion && rec.beam.quaternion.setFromUnitVectors) {
+          var dl = Math.sqrt(1 + 0.18 * 0.18);
+          rec.beam.quaternion.setFromUnitVectors({ x: 0, y: 1, z: 0 }, { x: sy / dl, y: -0.18 / dl, z: cy / dl });
+        }
+      } catch (e) {}
+    }
   }
 
   /* ------------------------------------------------- one clock for the room */
@@ -1553,15 +1658,6 @@
         rig.root.rotation.y += clampAngle(rec.tRy - rig.root.rotation.y) * kr;
         st = {};
         if (rec.st) for (var k in rec.st) st[k] = rec.st[k];
-        /* a fresh attack timer means a shot left their barrel */
-        var atk = rec.st && typeof rec.st.attack === "number" ? rec.st.attack : -1;
-        if (atk >= 0 && (rec.lastAtk === undefined || rec.lastAtk < 0 || atk < rec.lastAtk)) {
-          if (clock - (rec.lastShot || -9) > 0.06) {
-            rec.lastShot = clock;
-            spawnShot(rec);
-          }
-        }
-        rec.lastAtk = atk;
         /* Packets arrive unevenly, so the reported speed and the speed the
          * avatar is actually gliding at disagree — that mismatch is what makes
          * remote characters look like they are moonwalking. Drive the gait from
@@ -1642,7 +1738,11 @@
               prevPlaying = true;
               if (!alliesArr && !pushWatch) installPushWatch();
               watchGame();
-              if (gameRef) wrapSpawns(gameRef);
+              shotBudget = 4;
+              if (gameRef) {
+                wrapSpawns(gameRef);
+                wrapTracer(gameRef);
+              }
               parkAllies();
               followTime(nowMs); /* write first … */
               sendTime(nowMs); /* … so the host's snapshot is never stale */
@@ -1661,6 +1761,7 @@
                 hostTime = null;
                 mpSeq = 0;
                 lastAlive.clear();
+                seqSnap.clear();
                 enSnaps.clear();
                 enListAt = 0;
               }
@@ -1712,6 +1813,7 @@
           if (voteBtn) voteBtn.style.display = "none";
           mpSeq = 0;
           lastAlive.clear();
+          seqSnap.clear();
           enSnaps.clear();
           clockCleanup();
           clearRemotes();
@@ -1731,6 +1833,11 @@
         case "mp-clockset":
           clockLeft = typeof d.left === "number" && d.left >= 0 ? d.left : -1;
           clockLeftAt = performance.now();
+          break;
+        case "mp-shot":
+          if (Array.isArray(d.a) && Array.isArray(d.b)) {
+            spawnShotAB(d.a[0], d.a[1], d.a[2], d.b[0], d.b[1], d.b[2]);
+          }
           break;
         case "mp-en":
           if (Array.isArray(d.list)) {
@@ -1752,12 +1859,33 @@
           break;
         case "mp-kill":
           if (gameRef && gameRef.enemies && typeof d.seq === "number") {
+            var kHit = null;
             for (var ki = 0; ki < gameRef.enemies.length; ki++) {
               var ke = gameRef.enemies[ki];
-              if (ke && ke.__mpSeq === d.seq && !(ke.dead || ke.hp <= 0)) {
-                ke.hp = 0;
-                lastAlive.set(d.seq, false);
+              if (!ke || ke.dead || (typeof ke.hp === "number" && ke.hp <= 0)) continue;
+              if (ke.__mpSeq === d.seq) {
+                kHit = ke;
+                break;
               }
+            }
+            if (!kHit && d.kind && Array.isArray(d.p)) {
+              var kBest = 6;
+              for (var kj = 0; kj < gameRef.enemies.length; kj++) {
+                var ke2 = gameRef.enemies[kj];
+                if (!ke2 || ke2.dead || (typeof ke2.hp === "number" && ke2.hp <= 0)) continue;
+                if (String(ke2.kind || (ke2.def && ke2.def.id) || "") !== d.kind) continue;
+                var kp = enemyPos(ke2);
+                if (!kp) continue;
+                var kd = Math.hypot(kp.x - d.p[0], kp.z - d.p[2]);
+                if (kd < kBest) {
+                  kBest = kd;
+                  kHit = ke2;
+                }
+              }
+            }
+            if (kHit) {
+              kHit.hp = 0;
+              lastAlive.set(kHit.__mpSeq, false);
             }
           }
           break;

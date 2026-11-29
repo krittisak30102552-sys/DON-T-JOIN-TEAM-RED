@@ -618,7 +618,7 @@ docListeners.mousemove.forEach((l) => l.fn({ stopPropagation: () => looked++ }))
 ok("solo play still pauses when the mouse is released", stopped === 0 && looked === 0);
 
 /* ------------------------- friends' shots must be visible */
-send({ t: "mp-state", id: "peer-3", p: [20, 2, 20], ry: 0, s: { ...playerState, attack: 0.05 } });
+send({ t: "mp-shot", a: [20, 2.5, 20], b: [30, 2, 26] });
 gameFrame();
 const fxMeshes = scene.children.filter((c) => c.isMesh && c !== worldMesh);
 ok("draws a muzzle flash and a tracer when a friend shoots", fxMeshes.length >= 2, `${fxMeshes.length} fx meshes`);
@@ -1031,6 +1031,95 @@ gameFrame();
 ok(
   "a full vote clears a running wave for everyone",
   skipMe.hp === 0 && gameMock.spawnQ.length === 0
+);
+
+/* -------------------- shots travel as exact lines, not guesses */
+gameMock.tracer = function (a, b) {
+  this._tr = [a, b];
+};
+fakeAlly2.update(gameMock, 0.016);
+gameFrame(); /* wrapTracer arms on this frame */
+ok("wraps the engine's tracer call", gameMock.__mpWrapTracer === true);
+posted.length = 0;
+gameMock.tracer({ x: 9.2, y: 2.5, z: 9.1 }, { x: 20, y: 2, z: 20 });
+ok(
+  "your own shots are broadcast as exact lines",
+  posted.some((m) => m.t === "mp-shot" && Math.abs(m.a[0] - 9.2) < 1e-9 && m.b[2] === 20)
+);
+posted.length = 0;
+gameMock.tracer({ x: 60, y: 2, z: 60 }, { x: 70, y: 2, z: 70 });
+ok("enemy fire far away is not mistaken for yours", !posted.some((m) => m.t === "mp-shot"));
+
+posted.length = 0;
+send({ t: "mp-shot", a: [40, 2.5, 40], b: [46, 2, 44] });
+gameFrame();
+ok(
+  "a friend's shot is drawn where their barrel actually was",
+  scene.children.some((c) => c.isMesh && c !== worldMesh && Math.abs(c.position.x - 40) < 1)
+);
+for (let i = 0; i < 14; i++) gameFrame();
+
+/* -------------------- deaths that vanish from the list still travel */
+const vanish = mkEnemy();
+vanish.__mpSeq = 77;
+vanish.kind = "runner";
+gameMock.enemies.push(vanish);
+gameFrame();
+gameMock.enemies = gameMock.enemies.filter((e) => e !== vanish);
+posted.length = 0;
+gameFrame();
+const goneMsg = posted.find((m) => m.t === "mp-kill" && m.seq === 77);
+ok("a monster the engine deleted is still reported as a kill", !!goneMsg);
+ok("…with its kind and last body, for matching", !!goneMsg && goneMsg.kind === "runner" && Array.isArray(goneMsg.p));
+
+const twin = mkEnemy();
+twin.__mpSeq = 78;
+twin.kind = "runner";
+twin.pos.set(10, 0, 10);
+gameMock.enemies.push(twin);
+gameFrame();
+send({ t: "mp-kill", seq: 999, kind: "runner", p: [10.4, 0, 10.2] });
+ok("a kill with an unknown seq finds its monster by kind and body", twin.hp === 0);
+gameMock.enemies = gameMock.enemies.filter((e) => e !== twin);
+gameFrame();
+
+/* -------------------- the torch is an item now */
+sandbox.__THREE__.CylinderGeometry = class {
+  constructor() {}
+};
+sandbox.__THREE__.MeshBasicMaterial = class {
+  constructor(o) {
+    Object.assign(this, o);
+  }
+};
+sandbox.__THREE__.Mesh = class {
+  constructor(geo, mat) {
+    this.geometry = geo;
+    this.material = mat;
+    this.position = { x: 0, y: 0, z: 0, set(x, y, z) { Object.assign(this, { x, y, z }); } };
+    this.quaternion = { setFromUnitVectors() {} };
+    this.visible = true;
+  }
+};
+sandbox.__THREE__.AdditiveBlending = 2;
+send({ t: "mp-state", id: "peer-7", p: [34, 2, 34], ry: 0, s: { ...playerState }, f: 1 });
+gameFrame();
+ok(
+  "a friend's torch is a visible item: lamp + beam",
+  scene.children.some((c) => c.name === "mp-lamp") && scene.children.some((c) => c.name === "mp-beam")
+);
+send({ t: "mp-state", id: "peer-7", p: [34, 2, 34], ry: 0, s: { ...playerState }, f: 0 });
+gameFrame();
+ok(
+  "switching off hides the item and the beam",
+  scene.children.find((c) => c.name === "mp-lamp").visible === false &&
+    scene.children.find((c) => c.name === "mp-beam").visible === false
+);
+send({ t: "mp-leave", id: "peer-7" });
+gameFrame();
+ok(
+  "the torch item leaves with its owner",
+  !scene.children.some((c) => c.name === "mp-lamp" || c.name === "mp-beam")
 );
 
 /* disable */
