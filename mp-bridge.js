@@ -68,7 +68,7 @@
   var lastMountPost = 0;
   var lastLabel = 0;
   var slotLabels = [];
-  var cfg = { tags: true, slots: true, tidy: true, move: false, qual: null, pos: {} };
+  var cfg = { tags: true, slots: true, tidy: true, move: false, qual: null, pos: {}, fx: true, big: false };
   try {
     var rawCfg = window.localStorage && window.localStorage.getItem("djtr_cfg_v1");
     if (rawCfg) {
@@ -85,6 +85,11 @@
   var moveDrag = null;
   var moveSwallow = 0;
   var lastPosApply = 0;
+  var lastAbilCd = -1;
+  var lastFirePost = 0;
+  var foreignGlows = new Map(); /* key -> flickering fire glow mesh */
+  var kitMats = null; /* one material per colour, shared by every rig */
+  var sparkAt = new Map(); /* seq -> last hit-spark time */
   var clockNode = null; /* the game's own "wave in mm:ss" banner text */
   var clockDiv = null; /* our host-authoritative replacement for it */
   var clockIsHost = false;
@@ -389,6 +394,9 @@
     if (clockIsHost) {
       /* the host's squad IS the room's NPCs: let them live, and stream them */
       releaseAllies();
+      for (var d = 0; d < alliesArr.length; d++) {
+        if (alliesArr[d] && alliesArr[d].actor) dressKit(alliesArr[d].actor);
+      }
       return;
     }
     try {
@@ -507,6 +515,10 @@
       } else if (f.mesh.material) {
         try {
           f.mesh.material.opacity = 0.9 * (1 - age / f.life);
+          if (f.kind === "disc") {
+            var sc = 1 + (age / f.life) * 5;
+            f.mesh.scale.set(sc, 1, sc);
+          }
         } catch (e) {}
       }
     }
@@ -630,6 +642,7 @@
       var was = lastAlive.get(seq);
       if (was === true && !alive) {
         post({ t: "mp-kill", seq: seq, kind: e.__mpKind || "", p: e.__mpPos || null });
+        if (e.__mpPos) drawFx("poof", e.__mpPos); /* our own eyes first */
       }
       lastAlive.set(seq, alive);
       here.set(seq, true);
@@ -642,6 +655,7 @@
         var sn = seqSnap.get(goneSeq);
         seqSnap.delete(goneSeq);
         post({ t: "mp-kill", seq: goneSeq, kind: sn ? sn[0] : "", p: sn ? sn[1] : null });
+        if (sn && sn[1]) drawFx("poof", sn[1]);
       }
     });
     if (clockIsHost && nowMs - enLastPost >= 250) {
@@ -675,7 +689,16 @@
           pp.y += (snap[2] - pp.y) * 0.12;
           pp.z += (snap[3] - pp.z) * 0.12;
         }
-        if (typeof e.hp === "number" && typeof e.maxHp === "number") e.hp = snap[5] * e.maxHp;
+        if (typeof e.hp === "number" && typeof e.maxHp === "number") {
+          var hpNow = snap[5] * e.maxHp;
+          if (cfg.fx && e.hp - hpNow > 0.5 && clock - (sparkAt.get(e.__mpSeq) || -9) > 0.15) {
+            sparkAt.set(e.__mpSeq, clock);
+            var sp = enemyPos(e);
+            if (sp) post({ t: "mp-fx", k: "spark", p: [sp.x, sp.y + 1, sp.z] });
+            drawFx("spark", [snap[1], snap[2] + 1, snap[3]]);
+          }
+          e.hp = hpNow;
+        }
       } else if (e.__mpBorn !== undefined && clock - e.__mpBorn > 2) {
         e.hp = 0; /* the host's night has no such monster: it died over there */
       }
@@ -763,6 +786,7 @@
   function followTime(nowMs) {
     if (!gameRef || !hostTime) return;
     if (nowMs < skipGrace) return; /* let the game's wave-end flow finish */
+    if (gameRef.panel || gameRef.cutscene) return; /* let panels finish cleanly */
     var el = (nowMs - hostTimeAt) / 1000;
     if (!(el >= 0)) el = 0;
     if (!clockIsHost) applyTime(gameRef, hostTime, el);
@@ -788,10 +812,13 @@
     rig.userData.__mpKit = 1;
     var c = ensureFxCtors();
     if (!c || !c.protoMat || !c.meshCtor) return;
+    if (!kitMats) kitMats = {};
     function mat(hex) {
+      if (kitMats[hex]) return kitMats[hex];
       var m = c.protoMat.clone();
       if (m.color && m.color.setHex) m.color.setHex(hex);
       if (m.emissive && m.emissive.setHex) m.emissive.setHex(0x000000);
+      kitMats[hex] = m;
       return m;
     }
     function part(bone, sock, x, y, z, w, h, d, hex) {
@@ -814,6 +841,12 @@
     part("pelvis", "hips", -0.17, -0.1, 0.06, 0.09, 0.13, 0.07, 0x2c2018); /* pouch L */
     part("foreL", null, 0, -0.24, 0.02, 0.08, 0.1, 0.08, 0xd8831f); /* glove L */
     part("foreR", null, 0, -0.24, 0.02, 0.08, 0.1, 0.08, 0xd8831f); /* glove R */
+    part("shinL", null, 0, -0.34, 0.02, 0.11, 0.16, 0.12, 0x2a2019); /* boot L */
+    part("shinR", null, 0, -0.34, 0.02, 0.11, 0.16, 0.12, 0x2a2019); /* boot R */
+    part("legL", null, 0, -0.24, 0.06, 0.1, 0.12, 0.08, 0x3a2c20); /* knee L */
+    part("legR", null, 0, -0.24, 0.06, 0.1, 0.12, 0.08, 0x3a2c20); /* knee R */
+    part("chest", "back", 0, -0.1, -0.16, 0.24, 0.3, 0.1, 0x4a3826); /* backpack */
+    part("chest", null, 0, 0.16, 0.02, 0.16, 0.05, 0.14, 0x8c2f2f); /* collar */
     try {
       var TH = window.__THREE__;
       var hipsG = (rig.sock && rig.sock.hips) || (rig.b && rig.b.pelvis) || rig.root;
@@ -838,7 +871,7 @@
     ensureOverlay();
     if (!overlay || !document.createElement) return null;
     voteBtn = document.createElement("button");
-    voteBtn.className = "mp-vote";
+    voteBtn.className = "mp-vote" + (cfg.big ? " big" : "");
     voteBtn.setAttribute("data-i18n-skip", "");
     voteBtn.addEventListener("click", function () {
       myVote = myVote ? 0 : 1;
@@ -967,6 +1000,7 @@
   function setRow(label, key, fn) {
     var b = document.createElement("button");
     b.className = "mp-setrow";
+    b.textContent = label;
     b.setAttribute("data-i18n-skip", "");
     b.addEventListener("click", function () {
       fn();
@@ -983,6 +1017,8 @@
     if (setRows.tags) setRows.tags.textContent = "🏷 ป้ายชื่อเพื่อน: " + (cfg.tags ? "เปิด" : "ปิด");
     if (setRows.slots) setRows.slots.textContent = "🛡 ป้ายราคาป้อม: " + (cfg.slots ? "เปิด" : "ปิด");
     if (setRows.tidy) setRows.tidy.textContent = "📦 จัดของบนพื้น: " + (cfg.tidy ? "เปิด" : "ปิด");
+    if (setRows.fx) setRows.fx.textContent = "✨ เอฟเฟคร่วม (สกิล/กระสุน/ไฟ): " + (cfg.fx ? "เปิด" : "ปิด");
+    if (setRows.big) setRows.big.textContent = "📱 ปุ่มใหญ่ (มือถือ): " + (cfg.big ? "เปิด" : "ปิด");
     ["low", "medium", "high"].forEach(function (q) {
       if (setRows["q_" + q]) setRows["q_" + q].className = "mp-setrow qon" + (cfg.qual === q ? " on" : "");
     });
@@ -1028,6 +1064,23 @@
       cfg.tidy = !cfg.tidy;
       saveCfg();
     });
+    setRow("", "fx", function () {
+      cfg.fx = !cfg.fx;
+      if (!cfg.fx) {
+        foreignGlows.forEach(function (m) {
+          try {
+            if (m.parent) m.parent.remove(m);
+          } catch (e) {}
+        });
+        foreignGlows.clear();
+      }
+      saveCfg();
+    });
+    setRow("", "big", function () {
+      cfg.big = !cfg.big;
+      saveCfg();
+      applyBig();
+    });
     var qWrap = document.createElement("div");
     setPanel.appendChild(qWrap);
     [["low", "ต่ำ"], ["medium", "กลาง"], ["high", "สูง"]].forEach(function (pair) {
@@ -1059,10 +1112,18 @@
       setPanel.style.display = "none";
     });
     refreshSetLabels();
+    applyBig();
     document.addEventListener("pointerdown", onMoveDown, true);
     document.addEventListener("pointermove", onMoveMove, true);
     document.addEventListener("pointerup", onMoveUp, true);
     document.addEventListener("click", onMoveClick, true);
+  }
+
+  function applyBig() {
+    try {
+      if (gearEl) gearEl.className = "mp-gear" + (cfg.big ? " big" : "");
+      if (voteBtn) voteBtn.className = "mp-vote" + (cfg.big ? " big" : "");
+    } catch (e) {}
   }
 
   /* ----------------------------------------- move anything, remember it */
@@ -1183,6 +1244,106 @@
       ev.preventDefault();
       ev.stopPropagation();
     } catch (e) {}
+  }
+
+  /* ---------------------------------------- shared effects: see what they see */
+
+  function fxAt(x, y, z, kind, color, life) {
+    if (!cfg.fx || !scene || fxPool.length > 40) return;
+    var m = kind === "disc" ? fxBox(0.6, 0.05, 0.6, color) : fxBox(0.1, 0.1, 0.1, color);
+    if (!m) return;
+    try {
+      if (m.material) {
+        m.material.transparent = true;
+        m.material.depthWrite = false;
+      }
+      m.position.set(x, y, z);
+      scene.add(m);
+      fxPool.push({ mesh: m, born: clock, life: life, kind: kind });
+    } catch (e) {}
+  }
+
+  function drawFx(k, p) {
+    if (!Array.isArray(p) || p.length < 3 || !isFinite(p[0])) return;
+    if (k === "abil") {
+      fxAt(p[0], p[1] + 0.15, p[2], "disc", 0x7fd4ff, 0.6);
+      fxAt(p[0], p[1] + 1.2, p[2], "spark", 0xbfeaff, 0.35);
+    } else if (k === "poof") {
+      fxAt(p[0], p[1] + 0.4, p[2], "disc", 0xff7040, 0.5);
+      fxAt(p[0], p[1] + 0.9, p[2], "spark", 0xffc46b, 0.25);
+    } else if (k === "spark") {
+      fxAt(p[0], p[1], p[2], "spark", 0xffb066, 0.14);
+    }
+  }
+
+  /* campfires / fire hazards are per-machine too: ship the list and let every
+   * screen wear the same flickering glow */
+  var ownFires = []; /* this machine's fire list, so we glow too */
+
+  function fireSync(nowMs) {
+    var g = gameRef;
+    if (!g) return;
+    if (nowMs - lastFirePost >= 1000) {
+      lastFirePost = nowMs;
+      var list = [];
+      if (g.fires) {
+        for (var i = 0; i < g.fires.length && list.length < 12; i++) {
+          var f = g.fires[i];
+          var fp = f && f.pos;
+          if (!fp || !isFinite(fp.x)) continue;
+          list.push([Math.round(fp.x * 10) / 10, Math.round(fp.y * 10) / 10, Math.round(fp.z * 10) / 10, Math.round((f.r || 1) * 10) / 10]);
+        }
+      }
+      ownFires = list;
+      post({ t: "mp-fire", list: list });
+    }
+  }
+
+  function updateGlows(list, tag) {
+    if (!cfg.fx) list = [];
+    var seen = new Map();
+    var i;
+    for (i = 0; i < list.length; i++) {
+      var row = list[i];
+      if (!Array.isArray(row) || row.length < 4) continue;
+      var key = (tag || "p") + ":" + row[0] + "," + row[2];
+      seen.set(key, row);
+      var glow = foreignGlows.get(key);
+      if (!glow) {
+        glow = fxBox(Math.max(0.3, row[3] * 0.8), 1.1, Math.max(0.3, row[3] * 0.8), 0xff8c2a);
+        if (!glow) return;
+        try {
+          glow.material.transparent = true;
+          glow.material.depthWrite = false;
+          scene.add(glow);
+          foreignGlows.set(key, glow);
+        } catch (e) {}
+      }
+      try {
+        glow.position.set(row[0], row[1] + 0.55, row[2]);
+      } catch (e) {}
+    }
+    foreignGlows.forEach(function (m, key) {
+      if (key.indexOf((tag || "p") + ":") !== 0) return; /* other source's glows */
+      if (!seen.has(key)) {
+        try {
+          if (m.parent) m.parent.remove(m);
+        } catch (e) {}
+        foreignGlows.delete(key);
+      }
+    });
+  }
+
+  function flickerGlows() {
+    if (!foreignGlows.size) return;
+    var i = 0;
+    foreignGlows.forEach(function (m) {
+      try {
+        m.material.opacity = 0.28 + Math.sin(clock * 11 + i * 1.7) * 0.1;
+        m.scale.y = 1 + Math.sin(clock * 13 + i) * 0.12;
+      } catch (e) {}
+      i++;
+    });
   }
 
   /* ------------------------------------------- the base crew, everywhere */
@@ -1647,6 +1808,8 @@
       "background:#e23b3b;margin-right:5px;vertical-align:1px;box-shadow:0 0 6px #e23b3b}" +
       ".mp-tag em{display:block;font:400 10px/1.3 'Kanit',sans-serif;font-style:normal;" +
       "color:#ffd7a8;opacity:.9}" +
+      ".mp-gear.big{width:58px;height:58px;font-size:28px;line-height:54px}" +
+      ".mp-vote.big{font-size:16px;padding:10px 18px}" +
       ".mp-gear{position:absolute;top:10px;right:10px;width:42px;height:42px;" +
       "pointer-events:auto;cursor:pointer;font-size:20px;line-height:38px;text-align:center;" +
       "border-radius:50%;background:rgba(20,10,8,.82);border:1px solid rgba(220,120,60,.6);" +
@@ -2168,6 +2331,19 @@
               followTime(nowMs); /* write first … */
               sendTime(nowMs); /* … so the host's snapshot is never stale */
               enemySync(nowMs);
+              if (gameRef && typeof gameRef.abilityCd === "number") {
+                if (lastAbilCd >= 0 && gameRef.abilityCd > lastAbilCd + 2) {
+                  var ab = gameRef.pBody && gameRef.pBody.pos;
+                  if (ab) {
+                    post({ t: "mp-fx", k: "abil", p: [ab.x, ab.y, ab.z] });
+                    drawFx("abil", [ab.x, ab.y, ab.z]); /* and on our own screen */
+                  }
+                }
+                lastAbilCd = gameRef.abilityCd;
+              }
+              fireSync(nowMs);
+              updateGlows(ownFires, "own");
+              flickerGlows();
               npcSync(nowMs);
               mountSync(nowMs, window.innerWidth || 1280, window.innerHeight || 720);
               tidyPickups(nowMs);
@@ -2236,6 +2412,13 @@
           voteMap = new Map();
           if (voteBtn) voteBtn.style.display = "none";
           clearSlotLabels();
+          foreignGlows.forEach(function (m) {
+            try {
+              if (m.parent) m.parent.remove(m);
+            } catch (e) {}
+          });
+          foreignGlows.clear();
+          lastAbilCd = -1;
           remotes.forEach(function (rc, id) {
             if (rc.npc) removeRemote(id);
           });
@@ -2266,6 +2449,16 @@
         case "mp-clockset":
           clockLeft = typeof d.left === "number" && d.left >= 0 ? d.left : -1;
           clockLeftAt = performance.now();
+          break;
+        case "mp-fx":
+          if (coOp) drawFx(d.k, d.p);
+          break;
+        case "mp-fxself":
+          /* our own spark, drawn locally too so both ends see the same hit */
+          drawFx(d.k, d.p);
+          break;
+        case "mp-fire":
+          updateGlows(Array.isArray(d.list) ? d.list : [], "peer");
           break;
         case "mp-skipexec":
           if (gameRef) {
@@ -2351,6 +2544,10 @@
             if (kHit) {
               kHit.hp = 0;
               lastAlive.set(kHit.__mpSeq, false);
+              var kp2 = enemyPos(kHit);
+              if (kp2) drawFx("poof", [kp2.x, kp2.y, kp2.z]);
+            } else if (Array.isArray(d.p)) {
+              drawFx("poof", d.p);
             }
           }
           break;

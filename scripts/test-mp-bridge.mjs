@@ -958,8 +958,8 @@ ok("the next run starts its spawn order over", gameMock.enemies[3].__mpSeq === 1
 gameFrame();
 ok("dresses your own character in the engineer kit", playerRig.userData.__mpKit === 1);
 ok(
-  "the kit is bolted on: goggles, apron, band, pouches, gloves",
-  playerRig.root.children.length >= 7,
+  "the kit is bolted on: goggles, apron, band, pouches, gloves, boots, knees, pack, collar",
+  playerRig.root.children.length >= 12,
   `${playerRig.root.children.length} parts`
 );
 const kitCount = playerRig.root.children.length;
@@ -1304,6 +1304,77 @@ slotRow.click();
 nowMs += 1100;
 gameFrame();
 ok("…and come back", overlay.children.some((c) => c.className === "mp-slot"));
+
+/* -------------------- shared effects: skills, hits, fires */
+gameMock.pBody = { pos: { x: 9, y: 2, z: 9 } };
+gameMock.abilityCd = 5;
+gameFrame();
+posted.length = 0;
+gameMock.abilityCd = 30;
+gameFrame();
+ok(
+  "pressing Q tells the room, so the ring shows everywhere",
+  posted.some((m) => m.t === "mp-fx" && m.k === "abil" && m.p[0] === 9)
+);
+ok(
+  "…and our own Q lights up on our own screen",
+  scene.children.some((c) => c.isMesh && c !== worldMesh)
+);
+for (let i = 0; i < 45; i++) gameFrame();
+
+send({ t: "mp-fx", k: "abil", p: [30, 2, 30] });
+gameFrame();
+const abilFx = scene.children.filter((c) => c.isMesh && c !== worldMesh);
+ok("a friend's ability draws its ring here too", abilFx.length >= 2, `${abilFx.length} fx`);
+for (let i = 0; i < 45; i++) gameFrame();
+ok("the ring fades and cleans up", scene.children.filter((c) => c.isMesh && c !== worldMesh).length === 0);
+
+send({ t: "mp-fire", list: [[12, 0, 12, 1]] });
+gameFrame();
+ok("a friend's campfire glows on our screen", scene.children.some((c) => c.isMesh && c !== worldMesh));
+gameMock.fires = [{ pos: { x: 12, y: 0, z: 40 }, r: 1 }];
+nowMs += 1200;
+gameFrame();
+const glowCount = scene.children.filter((c) => c.isMesh && c !== worldMesh).length;
+ok("our own fire glows for us too, next to theirs", glowCount === 2, `${glowCount} glows`);
+send({ t: "mp-fire", list: [] });
+gameFrame();
+ok(
+  "…their fire goes out while ours keeps burning",
+  scene.children.filter((c) => c.isMesh && c !== worldMesh).length === 1
+);
+gameMock.fires = [];
+nowMs += 1200;
+gameFrame();
+ok("and ours goes out when it dies", scene.children.filter((c) => c.isMesh && c !== worldMesh).length === 0);
+
+send({ t: "mp-clockrole", host: false });
+const hitMe = mkEnemy();
+hitMe.__mpSeq = 55;
+gameMock.enemies.push(hitMe);
+gameFrame();
+send({ t: "mp-en", list: [[55, 10, 1, 10, 0, 1]] });
+gameFrame();
+posted.length = 0;
+send({ t: "mp-en", list: [[55, 10, 1, 10, 0, 0.4]] });
+gameFrame();
+ok(
+  "bullets landing on a shared monster spark on every screen",
+  posted.some((m) => m.t === "mp-fx" && m.k === "spark") &&
+    scene.children.some((c) => c.isMesh && c !== worldMesh)
+);
+for (let i = 0; i < 20; i++) gameFrame();
+gameMock.enemies = gameMock.enemies.filter((e) => e !== hitMe);
+gameFrame();
+
+send({ t: "mp-clockrole", host: true });
+gameFrame();
+ok("the host's NPCs wear the engineer kit too", fakeAlly.actor.userData.__mpKit === 1);
+
+const bigRow = setPanel.children.find((c) => /ปุ่มใหญ่/.test(c.textContent || ""));
+bigRow.click();
+ok("big-button mode enlarges the touch controls", /big/.test(gear.className));
+bigRow.click();
 
 /* disable */
 send({ t: "mp-disable" });
