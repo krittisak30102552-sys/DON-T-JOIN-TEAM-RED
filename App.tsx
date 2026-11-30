@@ -1169,7 +1169,7 @@ export default function App() {
           box-shadow:0 2px 12px rgba(0,0,0,.55);pointer-events:auto;touch-action:manipulation}
         .mp-pause:active{transform:scale(.94);background:rgba(120,20,20,.95)}
         .mp-settings-trigger{display:none;position:fixed;left:calc(58px + env(safe-area-inset-left));top:calc(8px + env(safe-area-inset-top));
-          z-index:2147483002;width:42px;height:42px;padding:0;border:1px solid rgba(255,220,220,.45);border-radius:50%;
+          z-index:2147483647;min-width:76px;height:42px;padding:0 10px;border:1px solid rgba(255,220,220,.45);border-radius:50%;
           background:rgba(12,8,8,.9);color:#fff;font:700 20px/1 'Kanit',sans-serif;box-shadow:0 2px 12px rgba(0,0,0,.55);
           pointer-events:auto;touch-action:manipulation}
         .mp-settings-trigger:active{transform:scale(.94);background:rgba(120,20,20,.95)}
@@ -1635,34 +1635,32 @@ export default function App() {
         </div>
       )}
 
-      {screen === "playing" && (
-        <>
-          <button className="mp-pause" type="button" aria-label="หยุดเกม" title="หยุดเกม" onClick={pauseGame}>
-            ⏸
-          </button>
-          <button className="mp-settings-trigger" type="button" aria-label="ตั้งค่า" title="ตั้งค่า" onClick={() => setSettingsOpen(true)}>
-            ⚙
-          </button>
-          {settingsOpen && (
-            <div className="mp-settings-backdrop" onClick={() => setSettingsOpen(false)}>
-              <div className="mp-settings-card" onClick={(e) => e.stopPropagation()}>
-                <div className="mp-settings-title">⚙ ตั้งค่าระหว่างเล่น</div>
-                <div className="mp-settings-sub">เมนูด่วนสำหรับมือถือ · ปุ่มควบคุมเกมหลักยังอยู่ตำแหน่งเดิม</div>
-                <button className="mp-settings-action" onClick={() => { setSettingsOpen(false); pauseGame(); }}>
-                  ⏸ เปิดเมนูพักเกม
-                </button>
-                <button className="mp-settings-action" onClick={() => { setSettingsOpen(false); rotateScreen(); }}>
-                  ↻ หมุนจอ / เต็มจอ
-                </button>
-                <button className="mp-settings-action" onClick={() => { setSettingsOpen(false); setPanelOpen(true); }}>
-                  🌐 ตั้งค่าเล่นออนไลน์ / ห้อง
-                </button>
-                <button className="mp-settings-close" onClick={() => setSettingsOpen(false)}>ปิดเมนู</button>
-              </div>
+      <>
+        <button className="mp-pause" type="button" aria-label="หยุดเกม" title="หยุดเกม" onClick={pauseGame}>
+          ⏸
+        </button>
+        <button className="mp-settings-trigger" type="button" aria-label="ตั้งค่า" title="ตั้งค่า" onClick={() => setSettingsOpen(true)}>
+          ⚙ ตั้งค่า
+        </button>
+        {settingsOpen && (
+          <div className="mp-settings-backdrop" onClick={() => setSettingsOpen(false)}>
+            <div className="mp-settings-card" onClick={(e) => e.stopPropagation()}>
+              <div className="mp-settings-title">⚙ ตั้งค่าระหว่างเล่น</div>
+              <div className="mp-settings-sub">เมนูด่วนสำหรับมือถือ · ปุ่มควบคุมเกมหลักยังอยู่ตำแหน่งเดิม</div>
+              <button className="mp-settings-action" onClick={() => { setSettingsOpen(false); pauseGame(); }}>
+                ⏸ เปิดเมนูพักเกม
+              </button>
+              <button className="mp-settings-action" onClick={() => { setSettingsOpen(false); rotateScreen(); }}>
+                ↻ หมุนจอ / เต็มจอ
+              </button>
+              <button className="mp-settings-action" onClick={() => { setSettingsOpen(false); setPanelOpen(true); }}>
+                🌐 ตั้งค่าเล่นออนไลน์ / ห้อง
+              </button>
+              <button className="mp-settings-close" onClick={() => setSettingsOpen(false)}>ปิดเมนู</button>
             </div>
-          )}
-        </>
-      )}
+          </div>
+        )}
+      </>
 
       {/* ------------------------------------------- in-game / join controls */}
       <div className="mp-ui" ref={uiRef} style={{ display: showLobby ? "none" : "block" }}>
