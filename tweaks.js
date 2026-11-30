@@ -65,4 +65,34 @@
     },
     true
   );
+
+  /* Drag-and-save editor for HUD panels, minimap and touch action buttons. */
+  function installHudEditor() {
+    if (document.getElementById("djtr-hud-editor")) return;
+    var key="djtr_hud_layout_v1", layout={}; try{layout=JSON.parse(localStorage.getItem(key)||"{}")||{};}catch(e){}
+    var active=false,selected=null,start=null;
+    var css=document.createElement("style");
+    css.textContent=".djtr-editable{outline:2px dashed #fbbf24!important;outline-offset:3px!important;cursor:move!important;touch-action:none!important}#djtr-hud-editor{position:fixed;z-index:2147483647;left:50%;bottom:12px;transform:translateX(-50%);gap:7px;align-items:center;padding:9px;background:#111e;border:1px solid #fbbf24;border-radius:12px;color:white;font:12px sans-serif;box-shadow:0 4px 20px #0009}#djtr-hud-editor button{padding:8px 11px;border-radius:7px;background:#7f1d1d;color:white;font-weight:bold}#djtr-hud-editor input{width:75px}";
+    document.head.appendChild(css);
+    var bar=document.createElement("div");bar.id="djtr-hud-editor";bar.style.display="none";
+    bar.innerHTML='<button id="djtr-edit-toggle">จัด HUD</button><span>ลากชิ้นส่วนเพื่อย้าย</span><label>ขนาด <input id="djtr-edit-size" type="range" min=".6" max="1.6" step=".05" value="1"></label><button id="djtr-edit-reset">รีเซ็ต</button><button id="djtr-edit-done">เสร็จ</button>';
+    document.body.appendChild(bar);
+    function targets(){return Array.from(document.querySelectorAll(".hud-status,.hud-phase,.hud-right,.hud-weapon-touch,.hud-weapon,.hud-objective,.hud-subtitle,.hud-minimap-touch,.hud-minimap,.fixed.inset-0.z-20 button")).filter(function(el){return el.getClientRects().length&&!bar.contains(el)&&getComputedStyle(el).display!=="none";});}
+    function idFor(el,i){if(!el.dataset.djtrHudId)el.dataset.djtrHudId="hud-"+i+"-"+String(el.className).slice(0,50).replace(/[^a-z0-9_-]/gi,"");return el.dataset.djtrHudId;}
+    function apply(el,id){var p=layout[id];if(!p)return;el.style.setProperty("position","fixed","important");el.style.setProperty("left",p.x+"%","important");el.style.setProperty("top",p.y+"%","important");el.style.setProperty("right","auto","important");el.style.setProperty("bottom","auto","important");el.style.setProperty("transform","translate(-50%,-50%)","important");el.style.setProperty("scale",String(p.s||1),"important");el.style.setProperty("z-index","30","important");}
+    function refresh(){targets().forEach(function(el,i){var id=idFor(el,i);apply(el,id);el.classList.toggle("djtr-editable",active);});}
+    function save(){try{localStorage.setItem(key,JSON.stringify(layout));}catch(e){}}
+    function close(){active=false;selected=null;refresh();bar.style.display="none";}
+    function open(){active=true;bar.style.display="flex";refresh();}
+    bar.querySelector("#djtr-edit-toggle").onclick=function(){active?close():open();};
+    bar.querySelector("#djtr-edit-done").onclick=function(){save();close();};
+    bar.querySelector("#djtr-edit-reset").onclick=function(){layout={};try{localStorage.removeItem(key);}catch(e){}targets().forEach(function(el){["position","left","top","right","bottom","transform","scale","z-index"].forEach(function(k){el.style.removeProperty(k);});});refresh();};
+    bar.querySelector("#djtr-edit-size").oninput=function(ev){if(!selected)return;var id=selected.dataset.djtrHudId;layout[id]=layout[id]||{};layout[id].s=Number(ev.target.value);apply(selected,id);save();};
+    document.addEventListener("pointerdown",function(ev){if(!active||bar.contains(ev.target))return;var el=ev.target.closest(".djtr-editable");if(!el)return;ev.preventDefault();ev.stopPropagation();selected=el;var id=el.dataset.djtrHudId,r=el.getBoundingClientRect(),p=layout[id]||{x:(r.left+r.width/2)/innerWidth*100,y:(r.top+r.height/2)/innerHeight*100,s:1};layout[id]=p;start={id:id,x:ev.clientX,y:ev.clientY,px:p.x,py:p.y};try{el.setPointerCapture(ev.pointerId);}catch(e){}bar.querySelector("#djtr-edit-size").value=p.s||1;},true);
+    document.addEventListener("pointermove",function(ev){if(!active||!start||!selected)return;var p=layout[start.id];p.x=Math.max(2,Math.min(98,start.px+(ev.clientX-start.x)/innerWidth*100));p.y=Math.max(3,Math.min(97,start.py+(ev.clientY-start.y)/innerHeight*100));apply(selected,start.id);},true);
+    document.addEventListener("pointerup",function(){if(start){save();start=null;}},true);
+    new MutationObserver(function(){if(!active)refresh();}).observe(document.body,{childList:true,subtree:true});
+    refresh();
+  }
+  if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",installHudEditor,{once:true});else installHudEditor();
 })();
