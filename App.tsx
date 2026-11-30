@@ -290,6 +290,69 @@ export default function App() {
   const frame = useRef<HTMLIFrameElement>(null);
   const uiRef = useRef<HTMLDivElement>(null);
   const doc = useMemo(buildDoc, []);
+  useEffect(() => {
+    const key = "djtr_outer_ui_layout_v1";
+    let layout: Record<string, { x: number; y: number }> = {};
+    try { layout = JSON.parse(localStorage.getItem(key) || "{}"); } catch {}
+    const launcher = document.createElement("button");
+    launcher.textContent = "จัด UI";
+    launcher.type = "button";
+    launcher.style.cssText = "position:fixed;right:10px;top:10px;z-index:2147483000;background:#7f1d1d;color:white;border:1px solid #fbbf24;border-radius:8px;padding:8px 12px;font-weight:700";
+    document.body.appendChild(launcher);
+    const bar = document.createElement("div");
+    bar.textContent = "ลากปุ่มหยุดเกม / ตั้งค่า / แผงออนไลน์ได้ · แตะเสร็จเมื่อเรียบร้อย";
+    bar.style.cssText = "display:none;position:fixed;left:50%;bottom:12px;transform:translateX(-50%);z-index:2147483000;background:#111;color:white;border:1px solid #fbbf24;border-radius:8px;padding:10px;font:12px sans-serif";
+    const done = document.createElement("button");
+    done.textContent = "เสร็จ";
+    done.style.cssText = "margin-left:10px;background:#7f1d1d;padding:5px 9px;border-radius:6px";
+    bar.appendChild(done);
+    document.body.appendChild(bar);
+    let editing = false, drag: { el: HTMLElement; sx: number; sy: number; x: number; y: number; id: string } | null = null;
+    const nodes = () => Array.from(document.querySelectorAll<HTMLElement>(".mp-pause,.mp-settings-trigger,.mp-actions,.mp-panel"));
+    const save = () => { try { localStorage.setItem(key, JSON.stringify(layout)); } catch {} };
+    const apply = () => nodes().forEach((el, i) => {
+      const id = el.classList[0] + "-" + i, p = layout[id];
+      el.dataset.djtrOuterId = id;
+      if (p) {
+        el.style.setProperty("position", "fixed", "important");
+        el.style.setProperty("left", p.x + "%", "important");
+        el.style.setProperty("top", p.y + "%", "important");
+        el.style.setProperty("right", "auto", "important");
+        el.style.setProperty("bottom", "auto", "important");
+      }
+      el.style.outline = editing ? "2px dashed #fbbf24" : "";
+      el.style.touchAction = editing ? "none" : "";
+    });
+    const finish = () => { editing = false; drag = null; bar.style.display = "none"; launcher.style.display = "block"; apply(); save(); };
+    launcher.onclick = () => { editing = true; launcher.style.display = "none"; bar.style.display = "block"; apply(); };
+    done.onclick = finish;
+    document.addEventListener("pointerdown", ev => {
+      if (!editing || bar.contains(ev.target as Node)) return;
+      const el = (ev.target as HTMLElement).closest<HTMLElement>(".mp-pause,.mp-settings-trigger,.mp-actions,.mp-panel");
+      if (!el) return;
+      ev.preventDefault(); ev.stopPropagation();
+      const r = el.getBoundingClientRect(), id = el.dataset.djtrOuterId || el.classList[0];
+      const p = layout[id] || { x: (r.left + r.width / 2) / innerWidth * 100, y: (r.top + r.height / 2) / innerHeight * 100 };
+      layout[id] = p; drag = { el, sx: ev.clientX, sy: ev.clientY, x: p.x, y: p.y, id };
+    }, true);
+    document.addEventListener("pointermove", ev => {
+      if (!drag) return;
+      const p = layout[drag.id];
+      p.x = Math.max(1, Math.min(99, drag.x + (ev.clientX - drag.sx) / innerWidth * 100));
+      p.y = Math.max(1, Math.min(99, drag.y + (ev.clientY - drag.sy) / innerHeight * 100));
+      drag.el.style.setProperty("position", "fixed", "important");
+      drag.el.style.setProperty("left", p.x + "%", "important");
+      drag.el.style.setProperty("top", p.y + "%", "important");
+      drag.el.style.setProperty("right", "auto", "important");
+      drag.el.style.setProperty("bottom", "auto", "important");
+    }, true);
+    document.addEventListener("pointerup", () => { if (drag) { drag = null; save(); } }, true);
+    const observer = new MutationObserver(apply);
+    observer.observe(document.body, { childList: true, subtree: true });
+    apply();
+    return () => { observer.disconnect(); launcher.remove(); bar.remove(); };
+  }, []);
+
 
   const [name, setName] = useState(() => readStored("djtr_mp_name", ""));
   const [codeInput, setCodeInput] = useState("");
