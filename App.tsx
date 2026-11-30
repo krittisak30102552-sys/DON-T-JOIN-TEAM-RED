@@ -327,6 +327,8 @@ export default function App() {
   const skRef = useRef<any>(null);
   const alRef = useRef<any>(null);
   const mtRef = useRef<any>(null);
+  const fxRef = useRef<any>(null);
+  const frRef = useRef<any>(null);
   const clkRef = useRef<any>(null);
   const clkPending = useRef<Record<string, number>>({});
   const clkOffset = useRef<Record<string, number>>({});
@@ -439,6 +441,20 @@ export default function App() {
         if (roomRef.current && enRef.current && Array.isArray(d.list)) {
           try {
             const res = enRef.current.send({ list: d.list });
+            if (res && typeof res.catch === "function") res.catch(() => {});
+          } catch (e) {}
+        }
+      } else if (d.t === "mp-fx") {
+        if (roomRef.current && fxRef.current && typeof d.k === "string") {
+          try {
+            const res = fxRef.current.send({ k: d.k, p: d.p });
+            if (res && typeof res.catch === "function") res.catch(() => {});
+          } catch (e) {}
+        }
+      } else if (d.t === "mp-fire") {
+        if (roomRef.current && frRef.current && Array.isArray(d.list)) {
+          try {
+            const res = frRef.current.send({ list: d.list });
             if (res && typeof res.catch === "function") res.catch(() => {});
           } catch (e) {}
         }
@@ -692,6 +708,8 @@ export default function App() {
     skRef.current = null;
     alRef.current = null;
     mtRef.current = null;
+    fxRef.current = null;
+    frRef.current = null;
     clkRef.current = null;
     clkPending.current = {};
     clkOffset.current = {};
@@ -778,6 +796,16 @@ export default function App() {
         alRef.current = al;
         al.onMessage((msg: any) => {
           if (msg && Array.isArray(msg.list)) postToGame({ t: "mp-npc", list: msg.list });
+        });
+        const fx = r.makeAction<{ k: string; p: number[] }>("fx");
+        fxRef.current = fx;
+        fx.onMessage((msg: any) => {
+          if (msg && typeof msg.k === "string") postToGame({ t: "mp-fx", k: msg.k, p: msg.p });
+        });
+        const fr = r.makeAction<{ list: number[][] }>("fr");
+        frRef.current = fr;
+        fr.onMessage((msg: any) => {
+          if (msg && Array.isArray(msg.list)) postToGame({ t: "mp-fire", list: msg.list });
         });
         const mt = r.makeAction<{ m: number[][] }>("mt");
         mtRef.current = mt;
@@ -958,6 +986,8 @@ export default function App() {
         skRef.current = null;
         alRef.current = null;
         mtRef.current = null;
+        fxRef.current = null;
+        frRef.current = null;
         clkRef.current = null;
         setHooksOk(false);
         setStatus("เข้าห้องไม่สำเร็จ: " + String((e && e.message) || e).slice(0, 80));
