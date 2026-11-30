@@ -1186,6 +1186,8 @@ export default function App() {
         .mp-settings-close{display:block;width:100%;margin-top:12px;padding:9px;border:1px solid rgba(255,255,255,.2);
           border-radius:5px;background:rgba(255,255,255,.1);color:#fff;font:600 13px 'Kanit',sans-serif}
         @media (max-width:860px){.mp-pause{display:block}.mp-settings-trigger{display:block}}
+        /* Android landscape can report a CSS viewport wider than 860px. Use touch capability too. */
+        @media (pointer:coarse){.mp-pause{display:flex!important;align-items:center;justify-content:center}.mp-settings-trigger{display:flex!important;align-items:center;justify-content:center;border-radius:8px!important;font-size:13px!important}}
         .mp-actions{display:flex;justify-content:flex-end;align-items:center;gap:6px;flex-wrap:wrap}
         .mp-btn.mp-orient{border-color:rgba(120,190,255,.55);color:#d9edff;background:rgba(5,13,22,.9)}
         .mp-btn.mp-orient:hover{background:rgba(18,52,78,.95);color:#fff}
