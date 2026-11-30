@@ -204,9 +204,17 @@ const documentMock = {
   createElement: (t) => element(t),
   addEventListener: (t, fn, cap) => (docListeners[t] ||= []).push({ fn, cap: !!cap }),
   querySelector: (sel) => nodes[sel] || null,
-  querySelectorAll: (sel) => (sel === "*" ? allElements.slice() : buttons),
+  querySelectorAll: (sel) =>
+    sel === "*" ? allElements.slice() : sel === "div" ? allElements.filter((e) => e.tagName === "DIV") : buttons,
   pointerLockElement: null,
 };
+
+class KeyboardEvent {
+  constructor(type, init) {
+    this.type = type;
+    Object.assign(this, init || {});
+  }
+}
 
 class MouseEvent {
   constructor(type, init) {
@@ -222,6 +230,7 @@ const sandbox = {
   document: documentMock,
   parent: { postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))) },
   MouseEvent,
+  KeyboardEvent,
   localStorage: {
     _m: {},
     getItem(k) {
@@ -248,6 +257,11 @@ sandbox.window.__cam = cam;
 sandbox.window.innerWidth = 1280;
 sandbox.window.innerHeight = 720;
 sandbox.window.addEventListener = (t, fn) => (listeners[t] ||= []).push(fn);
+const winEvents = [];
+sandbox.window.dispatchEvent = (e) => {
+  winEvents.push(e);
+  return true;
+};
 sandbox.self = sandbox;
 sandbox.globalThis = sandbox;
 
@@ -1262,8 +1276,38 @@ ok("…and comes back once it closes", voteBtnNow().style.display === "block");
 const gear = overlay.children.find((c) => c.className === "mp-gear");
 ok("ships a settings gear of its own", !!gear);
 gear.click();
+ok(
+  "in a run the gear opens the game's own pause menu, not our panel",
+  winEvents.some((e) => e.code === "Escape")
+);
 const setPanel = overlay.children.find((c) => c.className === "mp-set");
-ok("the gear opens a pause-menu-style panel", !!setPanel && setPanel.style.display === "block");
+ok("…and our panel stays shut until asked for", setPanel.style.display === "none");
+
+/* the game's pause menu, as the old build drew it */
+const pauseRoot = element("div");
+pauseRoot.className = "fixed inset-0 z-50 bg-black/75";
+const pauseMenu = element("div");
+pauseMenu.className = "w-full max-w-xl border border-red-900/60 bg-black/90 p-6";
+pauseMenu.textContent = "หยุดเกมชั่วคราว เล่นต่อ บันทึกเกม ตั้งค่า / กราฟิก บันทึกและกลับเมนู ออกโดยไม่บันทึก";
+const pauseCol = element("div");
+pauseCol.className = "flex flex-col gap-2";
+const protoBtn = element("button");
+protoBtn.className = "bg-neutral-900 border border-neutral-700 text-white";
+protoBtn.textContent = "บันทึกเกม";
+pauseCol.appendChild(protoBtn);
+pauseMenu.appendChild(pauseCol);
+pauseRoot.appendChild(pauseMenu);
+allElements.push(pauseRoot, pauseMenu, pauseCol);
+documentMock.body.appendChild(pauseRoot);
+nowMs += 300;
+gameFrame();
+const roomRow = pauseCol.children.find((c) => /ตั้งค่าห้องออนไลน์/.test(c.textContent || ""));
+ok("the old pause menu gains one row: our room settings", !!roomRow);
+ok("…styled like its siblings", roomRow && roomRow.className === protoBtn.className);
+roomRow.click();
+ok("that row opens our panel on top of the pause menu", setPanel.style.display === "block");
+gear.click();
+ok("the gear now closes our panel again", setPanel.style.display === "none");
 let hasQual = false;
 setPanel.traverse((c) => {
   if (/กราฟิก สูง/.test(c.textContent || "")) hasQual = true;
