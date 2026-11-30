@@ -291,7 +291,7 @@ export default function App() {
   const uiRef = useRef<HTMLDivElement>(null);
   const doc = useMemo(buildDoc, []);
   useEffect(() => {
-    const key = "djtr_outer_ui_layout_v2";
+    const key = "djtr_outer_ui_layout_v2_" + (window.matchMedia("(pointer: coarse)").matches ? "mobile" : "desktop");
     let layout: Record<string, { x: number; y: number }> = {};
     try { layout = JSON.parse(localStorage.getItem(key) || "{}"); } catch {}
     const bar = document.createElement("div");
@@ -322,8 +322,8 @@ export default function App() {
       if (editing) el.style.touchAction = "none";
       else el.style.removeProperty("touch-action");
     });
-    const open = () => { editing = true; bar.style.display = "flex"; apply(); };
     const finish = () => { editing = false; drag = null; bar.style.display = "none"; apply(); save(); };
+    const open = () => { if (editing) finish(); else { editing = true; bar.style.display = "flex"; apply(); } };
     done.onclick = finish;
     window.addEventListener("djtr-open-layout-editor", open);
     document.addEventListener("pointerdown", ev => {
