@@ -222,6 +222,15 @@ const sandbox = {
   document: documentMock,
   parent: { postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))) },
   MouseEvent,
+  localStorage: {
+    _m: {},
+    getItem(k) {
+      return this._m[k] || null;
+    },
+    setItem(k, v) {
+      this._m[k] = String(v);
+    },
+  },
   Map,
   Set,
   JSON,
@@ -401,7 +410,7 @@ for (let i = 0; i < 40; i++) gameFrame();
 const overlay = documentMock.body.children.find((c) => c.className === "mp-overlay");
 ok("creates a name-tag overlay", !!overlay);
 ok("overlay is protected from the translator", overlay && overlay._attrs["data-i18n-skip"] === "");
-const tag = overlay && overlay.children[0];
+const tag = overlay && overlay.children.find((c) => c.className === "mp-tag");
 ok("name tag shows the player name", tag && tag.children[1] && tag.children[1].textContent === "เพื่อนรัก");
 ok("name tag is positioned on screen", tag && tag.style.display === "block" && /px$/.test(tag.style.left));
 
@@ -1234,6 +1243,67 @@ gameMock.panel = false;
 nowMs += 300;
 gameFrame();
 ok("…and comes back once it closes", voteBtnNow().style.display === "block");
+
+/* -------------------- our own settings gear + movable UI */
+const gear = overlay.children.find((c) => c.className === "mp-gear");
+ok("ships a settings gear of its own", !!gear);
+gear.click();
+const setPanel = overlay.children.find((c) => c.className === "mp-set");
+ok("the gear opens a pause-menu-style panel", !!setPanel && setPanel.style.display === "block");
+let hasQual = false;
+setPanel.traverse((c) => {
+  if (/กราฟิก สูง/.test(c.textContent || "")) hasQual = true;
+});
+ok("the panel carries the room toggles and graphics", setPanel.children.length >= 8 && hasQual);
+
+gameMock.setQuality = function (q) {
+  this._q = q;
+};
+fakeAlly2.update(gameMock, 0.016);
+let qHigh = null;
+setPanel.traverse((c) => {
+  if (!qHigh && /กราฟิก สูง/.test(c.textContent || "")) qHigh = c;
+});
+qHigh.click();
+ok("graphics buttons reach the engine's setQuality", gameMock._q === "high");
+
+const moveRow = setPanel.children.find((c) => /จัดตำแหน่งปุ่ม/.test(c.textContent || ""));
+moveRow.click();
+ok("move mode switches on", /เปิด/.test(moveRow.textContent));
+
+const dragMe = voteBtnNow();
+const pd = { target: dragMe, clientX: 100, clientY: 100, preventDefault() {}, stopPropagation() {} };
+docListeners.pointerdown.filter((l) => l.cap).forEach((l) => l.fn(pd));
+const pm = { target: dragMe, clientX: 140, clientY: 120, preventDefault() {}, stopPropagation() {} };
+docListeners.pointermove.filter((l) => l.cap).forEach((l) => l.fn(pm));
+docListeners.pointerup.filter((l) => l.cap).forEach((l) => l.fn(pm));
+ok(
+  "anything on screen can be dragged somewhere else",
+  /translate\(40px,\s*20px\)/.test(dragMe.style.transform),
+  dragMe.style.transform
+);
+ok("…and the new spot is remembered", /"pos":\{"/.test(sandbox.localStorage.getItem("djtr_cfg_v1")));
+
+let swallowed = 0;
+docListeners.click.filter((l) => l.cap).forEach((l) =>
+  l.fn({ target: dragMe, preventDefault() {}, stopPropagation: () => swallowed++ })
+);
+ok("clicks are swallowed while rearranging", swallowed === 1);
+
+const resetRow = setPanel.children.find((c) => /รีเซ็ตตำแหน่ง/.test(c.textContent || ""));
+resetRow.click();
+ok("reset puts everything back", dragMe.style.transform === "" && /"pos":\{\}/.test(sandbox.localStorage.getItem("djtr_cfg_v1")));
+moveRow.click();
+
+const slotRow = setPanel.children.find((c) => /ป้ายราคาป้อม/.test(c.textContent || ""));
+slotRow.click();
+nowMs += 1100;
+gameFrame();
+ok("slot labels obey their toggle", !overlay.children.some((c) => c.className === "mp-slot"));
+slotRow.click();
+nowMs += 1100;
+gameFrame();
+ok("…and come back", overlay.children.some((c) => c.className === "mp-slot"));
 
 /* disable */
 send({ t: "mp-disable" });

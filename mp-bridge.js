@@ -68,6 +68,23 @@
   var lastMountPost = 0;
   var lastLabel = 0;
   var slotLabels = [];
+  var cfg = { tags: true, slots: true, tidy: true, move: false, qual: null, pos: {} };
+  try {
+    var rawCfg = window.localStorage && window.localStorage.getItem("djtr_cfg_v1");
+    if (rawCfg) {
+      var parsedCfg = JSON.parse(rawCfg);
+      if (parsedCfg && typeof parsedCfg === "object") {
+        cfg = Object.assign(cfg, parsedCfg);
+        if (!cfg.pos || typeof cfg.pos !== "object") cfg.pos = {};
+      }
+    }
+  } catch (e) {}
+  var gearEl = null;
+  var setPanel = null;
+  var setRows = {};
+  var moveDrag = null;
+  var moveSwallow = 0;
+  var lastPosApply = 0;
   var clockNode = null; /* the game's own "wave in mm:ss" banner text */
   var clockDiv = null; /* our host-authoritative replacement for it */
   var clockIsHost = false;
@@ -899,6 +916,7 @@
   /* Every item lying around gets sorted by kind and lined up in neat rows of
    * six around the pile's own centre — same loot, same area, floor stays clean. */
   function tidyPickups(nowMs) {
+    if (!cfg.tidy) return;
     if (nowMs - lastTidy < 2000) return;
     lastTidy = nowMs;
     var g = gameRef;
@@ -933,6 +951,238 @@
       pts[i].q.x = cx + (col - (inRow - 1) / 2) * sp;
       pts[i].q.z = cz + row * sp;
     }
+  }
+
+  /* ------------------------------------ our own settings, mobile-friendly */
+
+  /* The game's own settings button misbehaves on touch devices, so the room
+   * carries a gear of its own: same look as the pause menu, plus the things
+   * the pause menu can't do — like rearranging every button on screen. */
+  function saveCfg() {
+    try {
+      window.localStorage && window.localStorage.setItem("djtr_cfg_v1", JSON.stringify(cfg));
+    } catch (e) {}
+  }
+
+  function setRow(label, key, fn) {
+    var b = document.createElement("button");
+    b.className = "mp-setrow";
+    b.setAttribute("data-i18n-skip", "");
+    b.addEventListener("click", function () {
+      fn();
+      refreshSetLabels();
+    });
+    setPanel.appendChild(b);
+    setRows[key] = b;
+    return b;
+  }
+
+  function refreshSetLabels() {
+    if (setRows.move) setRows.move.textContent = "🧲 จัดตำแหน่งปุ่มทั้งหมด: " + (cfg.move ? "เปิด (ลากเลย)" : "ปิด");
+    if (setRows.move) setRows.move.className = "mp-setrow" + (cfg.move ? " on" : "");
+    if (setRows.tags) setRows.tags.textContent = "🏷 ป้ายชื่อเพื่อน: " + (cfg.tags ? "เปิด" : "ปิด");
+    if (setRows.slots) setRows.slots.textContent = "🛡 ป้ายราคาป้อม: " + (cfg.slots ? "เปิด" : "ปิด");
+    if (setRows.tidy) setRows.tidy.textContent = "📦 จัดของบนพื้น: " + (cfg.tidy ? "เปิด" : "ปิด");
+    ["low", "medium", "high"].forEach(function (q) {
+      if (setRows["q_" + q]) setRows["q_" + q].className = "mp-setrow qon" + (cfg.qual === q ? " on" : "");
+    });
+  }
+
+  function ensureSettings() {
+    if (gearEl || !document.body || !document.createElement) return;
+    ensureOverlay();
+    if (!overlay) return;
+    gearEl = document.createElement("button");
+    gearEl.className = "mp-gear";
+    gearEl.setAttribute("data-i18n-skip", "");
+    gearEl.textContent = "⚙";
+    gearEl.addEventListener("click", function () {
+      if (setPanel) setPanel.style.display = setPanel.style.display === "none" ? "block" : "none";
+    });
+    overlay.appendChild(gearEl);
+    setPanel = document.createElement("div");
+    setPanel.className = "mp-set";
+    setPanel.setAttribute("data-i18n-skip", "");
+    setPanel.style.display = "none";
+    overlay.appendChild(setPanel);
+    var h = document.createElement("h3");
+    h.textContent = "ตั้งค่าห้อง · ไม่พึ่งเมนูเกม";
+    setPanel.appendChild(h);
+    setRow("", "move", function () {
+      cfg.move = !cfg.move;
+      moveDrag = null;
+      saveCfg();
+    });
+    setRow("↩ รีเซ็ตตำแหน่งที่จัดไว้", "reset", function () {
+      resetPositions();
+    });
+    setRow("", "tags", function () {
+      cfg.tags = !cfg.tags;
+      saveCfg();
+    });
+    setRow("", "slots", function () {
+      cfg.slots = !cfg.slots;
+      saveCfg();
+    });
+    setRow("", "tidy", function () {
+      cfg.tidy = !cfg.tidy;
+      saveCfg();
+    });
+    var qWrap = document.createElement("div");
+    setPanel.appendChild(qWrap);
+    [["low", "ต่ำ"], ["medium", "กลาง"], ["high", "สูง"]].forEach(function (pair) {
+      var b = document.createElement("button");
+      b.className = "mp-setrow qon";
+      b.style.display = "inline-block";
+      b.style.width = "31%";
+      b.textContent = "กราฟิก " + pair[1];
+      b.setAttribute("data-i18n-skip", "");
+      b.addEventListener("click", function () {
+        cfg.qual = pair[0];
+        saveCfg();
+        try {
+          if (gameRef && gameRef.setQuality) gameRef.setQuality(pair[0]);
+        } catch (e) {}
+        refreshSetLabels();
+      });
+      qWrap.appendChild(b);
+      setRows["q_" + pair[0]] = b;
+    });
+    setRow("🌐 สลับภาษา (ไทย / EN)", "lang", function () {
+      try {
+        if (typeof KeyboardEvent !== "undefined") {
+          window.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", code: "F2", keyCode: 113, which: 113, bubbles: true }));
+        }
+      } catch (e) {}
+    });
+    setRow("✖ ปิด", "close", function () {
+      setPanel.style.display = "none";
+    });
+    refreshSetLabels();
+    document.addEventListener("pointerdown", onMoveDown, true);
+    document.addEventListener("pointermove", onMoveMove, true);
+    document.addEventListener("pointerup", onMoveUp, true);
+    document.addEventListener("click", onMoveClick, true);
+  }
+
+  /* ----------------------------------------- move anything, remember it */
+
+  function elPath(el) {
+    var path = [];
+    var n = el;
+    while (n && n !== document.body && path.length < 24) {
+      var par = n.parentNode;
+      if (!par || !par.children) break;
+      var idx = 0;
+      for (var i = 0; i < par.children.length; i++) {
+        if (par.children[i] === n) {
+          idx = i;
+          break;
+        }
+      }
+      path.unshift(idx);
+      n = par;
+    }
+    return path.join("/");
+  }
+
+  function elByPath(p) {
+    var parts = String(p).split("/");
+    var n = document.body;
+    for (var i = 0; i < parts.length; i++) {
+      if (!n || !n.children) return null;
+      n = n.children[+parts[i]];
+    }
+    return n || null;
+  }
+
+  function applySavedPositions(nowMs) {
+    if (nowMs - lastPosApply < 1000) return;
+    lastPosApply = nowMs;
+    for (var k in cfg.pos) {
+      var el = elByPath(k);
+      if (!el || el.__mpUiKey === k) continue;
+      el.__mpUiKey = k;
+      try {
+        el.__mpBaseTf = el.style.transform || "";
+        el.style.transform = el.__mpBaseTf + " translate(" + cfg.pos[k][0] + "px," + cfg.pos[k][1] + "px)";
+      } catch (e) {}
+    }
+  }
+
+  function resetPositions() {
+    for (var k in cfg.pos) {
+      var el = elByPath(k);
+      if (!el) continue;
+      try {
+        el.style.transform = el.__mpBaseTf || "";
+      } catch (e) {}
+      el.__mpUiKey = null;
+    }
+    cfg.pos = {};
+    saveCfg();
+  }
+
+  function moveable(t) {
+    if (!t || t === document.body || t === document.documentElement) return false;
+    if (t.tagName === "CANVAS" || t.tagName === "HTML" || t.tagName === "BODY") return false;
+    if (t.closest && t.closest(".mp-set, .mp-gear")) return false;
+    return true;
+  }
+
+  function onMoveDown(ev) {
+    if (!cfg.move) return;
+    if (!moveable(ev.target)) return;
+    try {
+      ev.preventDefault();
+      ev.stopPropagation();
+    } catch (e) {}
+    var key = elPath(ev.target);
+    var dx = 0;
+    var dy = 0;
+    if (cfg.pos[key]) {
+      dx = cfg.pos[key][0];
+      dy = cfg.pos[key][1];
+    }
+    if (!ev.target.__mpBaseTf) ev.target.__mpBaseTf = ev.target.style.transform || "";
+    ev.target.__mpUiKey = key;
+    moveDrag = { el: ev.target, key: key, sx: ev.clientX, sy: ev.clientY, dx: dx, dy: dy, moved: 0 };
+  }
+
+  function onMoveMove(ev) {
+    if (!moveDrag) return;
+    try {
+      ev.preventDefault();
+      ev.stopPropagation();
+    } catch (e) {}
+    var dx = moveDrag.dx + (ev.clientX - moveDrag.sx);
+    var dy = moveDrag.dy + (ev.clientY - moveDrag.sy);
+    moveDrag.moved = Math.max(moveDrag.moved, Math.abs(ev.clientX - moveDrag.sx) + Math.abs(ev.clientY - moveDrag.sy));
+    try {
+      moveDrag.el.style.transform = moveDrag.el.__mpBaseTf + " translate(" + dx + "px," + dy + "px)";
+    } catch (e) {}
+    moveDrag.cx = dx;
+    moveDrag.cy = dy;
+  }
+
+  function onMoveUp(ev) {
+    if (!moveDrag) return;
+    try {
+      ev.stopPropagation();
+    } catch (e) {}
+    cfg.pos[moveDrag.key] = [Math.round(moveDrag.cx || moveDrag.dx), Math.round(moveDrag.cy || moveDrag.dy)];
+    saveCfg();
+    if (moveDrag.moved > 4) moveSwallow = performance.now() + 400;
+    moveDrag = null;
+  }
+
+  function onMoveClick(ev) {
+    if (!cfg.move && performance.now() > moveSwallow) return;
+    if (performance.now() > moveSwallow && ev.target && ev.target.closest && ev.target.closest(".mp-set, .mp-gear")) return;
+    try {
+      ev.preventDefault();
+      ev.stopPropagation();
+    } catch (e) {}
   }
 
   /* ------------------------------------------- the base crew, everywhere */
@@ -1038,6 +1288,7 @@
     if (nowMs - lastLabel >= 1000) {
       lastLabel = nowMs;
       clearSlotLabels();
+      if (!cfg.slots) return;
       var dec = g.decor && g.decor.mounts;
       if (dec && document.createElement) {
         var scrapN = g.char && g.char.id === "dell" ? 4 : 6;
@@ -1396,6 +1647,21 @@
       "background:#e23b3b;margin-right:5px;vertical-align:1px;box-shadow:0 0 6px #e23b3b}" +
       ".mp-tag em{display:block;font:400 10px/1.3 'Kanit',sans-serif;font-style:normal;" +
       "color:#ffd7a8;opacity:.9}" +
+      ".mp-gear{position:absolute;top:10px;right:10px;width:42px;height:42px;" +
+      "pointer-events:auto;cursor:pointer;font-size:20px;line-height:38px;text-align:center;" +
+      "border-radius:50%;background:rgba(20,10,8,.82);border:1px solid rgba(220,120,60,.6);" +
+      "color:#ffe0b0;z-index:6}" +
+      ".mp-set{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);" +
+      "pointer-events:auto;background:rgba(12,7,6,.97);border:1px solid rgba(190,40,40,.65);" +
+      "padding:14px 16px;min-width:280px;max-width:86vw;z-index:7;" +
+      "font-family:'Kanit','Noto Sans Thai',sans-serif;color:#f5e9dc}" +
+      ".mp-set h3{margin:0 0 8px;font:700 16px/1.3 'Kanit','Noto Sans Thai',sans-serif;" +
+      "text-align:center;color:#fff}" +
+      ".mp-setrow{display:block;width:100%;margin:6px 0;padding:8px 10px;" +
+      "background:#201412;color:#f5e9dc;border:1px solid #3a2a24;border-radius:3px;" +
+      "font:600 13px/1.3 'Kanit','Noto Sans Thai',sans-serif;cursor:pointer;text-align:center}" +
+      ".mp-setrow.on{background:#8c1f1f;border-color:#e2544a;color:#fff}" +
+      ".mp-setrow.qon{background:#8c1f1f;border-color:#e2544a;color:#fff}" +
       ".mp-slot{position:absolute;transform:translate(-50%,-100%);white-space:nowrap;" +
       "font:500 11px/1.3 'Kanit','Noto Sans Thai',sans-serif;color:#ffe0b0;" +
       "text-shadow:0 1px 2px #000;padding:1px 7px;background:rgba(15,9,5,.62);" +
@@ -1736,7 +2002,7 @@
   function placeTag(rec, show, w, h) {
     var el = rec.tag;
     if (!el) return;
-    if (!show || !rec.rig || !rec.rig.root) {
+    if (!show || !cfg.tags || !rec.rig || !rec.rig.root || (rec.npc && !cfg.tags)) {
       el.style.display = "none";
       return;
     }
@@ -1879,6 +2145,8 @@
 
       if (enabled) {
         if (!cam || !scene || !CS) refreshHooks();
+        if (!gearEl && document.body) ensureSettings();
+        applySavedPositions(nowMs);
         if (CS && cam && scene) {
           var self = pickSelf();
           selfRig = self ? self.rig : null;
