@@ -1810,7 +1810,7 @@
       "color:#ffd7a8;opacity:.9}" +
       ".mp-gear.big{width:58px;height:58px;font-size:28px;line-height:54px}" +
       ".mp-vote.big{font-size:16px;padding:10px 18px}" +
-      ".mp-gear{position:absolute;top:10px;right:10px;width:42px;height:42px;" +
+      ".mp-gear{position:absolute;top:118px;right:10px;width:42px;height:42px;" +
       "pointer-events:auto;cursor:pointer;font-size:20px;line-height:38px;text-align:center;" +
       "border-radius:50%;background:rgba(20,10,8,.82);border:1px solid rgba(220,120,60,.6);" +
       "color:#ffe0b0;z-index:6}" +
@@ -2306,10 +2306,11 @@
       prevNow = nowMs;
       clock += dt;
 
+      /* the gear + mover belong to EVERY screen, room or not */
+      if (!gearEl && document.body) ensureSettings();
+      applySavedPositions(nowMs);
       if (enabled) {
         if (!cam || !scene || !CS) refreshHooks();
-        if (!gearEl && document.body) ensureSettings();
-        applySavedPositions(nowMs);
         if (CS && cam && scene) {
           var self = pickSelf();
           selfRig = self ? self.rig : null;
