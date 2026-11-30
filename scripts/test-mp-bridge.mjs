@@ -321,6 +321,20 @@ const ok = (label, cond, extra = "") => {
 step(); // boot frame
 ok("bridge announces itself", posted.some((m) => m.t === "mp-bridge-loaded"));
 
+/* the gear must exist on menus / single-player, before any room */
+gameFrame();
+gameFrame();
+const preOverlay = documentMock.body.children.find((c) => c.className === "mp-overlay");
+ok(
+  "the settings gear exists before entering any room",
+  !!preOverlay && preOverlay.children.some((c) => c.className === "mp-gear")
+);
+const cssEl = documentMock.head.children.find((c) => (c.textContent || "").includes(".mp-gear{"));
+ok(
+  "the gear parks below the game clock so nothing is covered",
+  /\.mp-gear\{position:absolute;top:118px/.test(cssEl ? cssEl.textContent : "")
+);
+
 send({ t: "mp-init" });
 ok("bridge reports hooks ready", posted.some((m) => m.t === "mp-ready" && m.hooks === true));
 
@@ -1378,6 +1392,14 @@ bigRow.click();
 
 /* disable */
 send({ t: "mp-disable" });
+const gearAfter = overlay.children.find((c) => c.className === "mp-gear");
+const panelBefore = setPanel.style.display;
+gearAfter.click();
+ok(
+  "leaving a room keeps the gear working for menus",
+  !!gearAfter && setPanel.style.display !== panelBefore
+);
+gearAfter.click();
 posted.length = 0;
 for (let i = 0; i < 10; i++) gameFrame();
 ok("stops broadcasting when disabled", posted.filter((m) => m.t === "mp-self").length === 0);

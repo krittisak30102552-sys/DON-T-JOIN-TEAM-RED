@@ -1384,7 +1384,12 @@ export default function App() {
         srcDoc={doc}
         allow="fullscreen; autoplay; pointer-lock; gamepad; microphone"
         allowFullScreen
-        onLoad={() => frame.current?.focus()}
+        onLoad={() => {
+          /* the bridge wakes up with the page, so the gear/mover exist
+           * on menus and single-player too — not only inside a room */
+          postToGame({ t: "mp-init" });
+          frame.current?.focus();
+        }}
         style={{
           position: "fixed",
           inset: 0,
