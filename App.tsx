@@ -1076,24 +1076,7 @@ export default function App() {
     return () => document.removeEventListener("fullscreenchange", syncFullscreen);
   }, []);
 
-  const pauseGame = useCallback(() => {
-    try {
-      const gameDoc = frame.current?.contentDocument;
-      if (!gameDoc) return;
-      gameDoc.dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key: "Escape",
-          code: "Escape",
-          keyCode: 27,
-          which: 27,
-          bubbles: true,
-          cancelable: true,
-        })
-      );
-    } catch (e) {
-      setOrientationHint("เปิดเมนูพักไม่ได้ในเบราว์เซอร์นี้");
-    }
-  }, []);
+
 
   const rotateScreen = useCallback(async () => {
     if (document.fullscreenElement) {
@@ -1161,14 +1144,7 @@ export default function App() {
           font:600 13px/1.3 'Kanit',sans-serif;letter-spacing:.04em;
           box-shadow:0 2px 14px rgba(0,0,0,.6);backdrop-filter:blur(3px)}
         .mp-btn:hover{background:rgba(120,20,20,.85);color:#fff}
-        .mp-pause{display:none;position:fixed;left:calc(8px + env(safe-area-inset-left));top:calc(8px + env(safe-area-inset-top));
-          z-index:2147483001;width:42px;height:42px;padding:0;border:1px solid rgba(255,220,220,.45);
-          border-radius:50%;background:rgba(12,8,8,.88);color:#fff;font:700 19px/1 'Kanit',sans-serif;
-          box-shadow:0 2px 12px rgba(0,0,0,.55);pointer-events:auto;touch-action:manipulation}
-        .mp-pause:active{transform:scale(.94);background:rgba(120,20,20,.95)}
         .djtr-parent-editable{outline-offset:3px!important;cursor:move!important}
-        @media (max-width:860px){.mp-pause{display:flex;align-items:center;justify-content:center}}
-        @media (pointer:coarse){.mp-pause{display:flex!important;align-items:center;justify-content:center}}
         .mp-actions{display:flex;justify-content:flex-end;align-items:center;gap:6px;flex-wrap:wrap}
         .mp-btn.mp-orient{border-color:rgba(120,190,255,.55);color:#d9edff;background:rgba(5,13,22,.9)}
         .mp-btn.mp-orient:hover{background:rgba(18,52,78,.95);color:#fff}
@@ -1618,9 +1594,6 @@ export default function App() {
         </div>
       )}
 
-      <button className="mp-pause" type="button" aria-label="หยุดเกม" title="หยุดเกม" onClick={pauseGame}>
-        ⏸
-      </button>
 
       {/* ------------------------------------------- in-game / join controls */}
       <div className="mp-ui" ref={uiRef} style={{ display: showLobby ? "none" : "block" }}>
