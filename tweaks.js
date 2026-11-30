@@ -69,7 +69,7 @@
   /* Drag-and-save editor for HUD panels, minimap and touch action buttons. */
   function installHudEditor() {
     if (document.getElementById("djtr-hud-editor")) return;
-    var key = "djtr_hud_layout_v2", layout = {};
+    var key = "djtr_hud_layout_v2_" + (window.matchMedia("(pointer: coarse)").matches ? "mobile" : "desktop"), layout = {};
     try { layout = JSON.parse(localStorage.getItem(key) || "{}") || {}; } catch (e) {}
     var active = false, selected = null, start = null;
     var css = document.createElement("style");
