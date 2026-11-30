@@ -167,4 +167,35 @@
     refresh();
   }
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",installHudEditor,{once:true});else installHudEditor();
+
+  /* Remove the legacy pause-menu Settings / Graphics entry.
+   * The pause menu itself and its other actions remain owned by the original game. */
+  function removeLegacyPauseSettings() {
+    var labels = ["ตั้งค่า/กราฟิก", "ตั้งค่า", "กราฟิก", "settings", "graphics", "options"];
+    function textOf(el) {
+      return String(el && (el.innerText || el.textContent) || "").replace(/\\s+/g, " ").trim().toLowerCase();
+    }
+    function inPauseMenu(el) {
+      var node = el;
+      for (var depth = 0; node && depth < 7; depth++, node = node.parentElement) {
+        var t = textOf(node);
+        var cls = String(node.className || "").toLowerCase();
+        if (/pause|paused|pause-menu/.test(cls) || t.indexOf("หยุดเกมชั่วคราว") !== -1 || t.indexOf("paused") !== -1) return true;
+      }
+      return false;
+    }
+    function clean() {
+      Array.from(document.querySelectorAll("button,[role='button'],a,[class*='menu']")).forEach(function (el) {
+        if (!(el instanceof HTMLElement) || !inPauseMenu(el)) return;
+        var label = textOf(el);
+        if (!label || label.length > 48) return;
+        if (labels.some(function (word) { return label === word.toLowerCase() || label.indexOf(word.toLowerCase()) !== -1; })) el.remove();
+      });
+    }
+    clean();
+    new MutationObserver(clean).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", removeLegacyPauseSettings, { once: true });
+  else removeLegacyPauseSettings();
+
 })();
