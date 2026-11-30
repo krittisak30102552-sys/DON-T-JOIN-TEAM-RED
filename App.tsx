@@ -291,28 +291,25 @@ export default function App() {
   const uiRef = useRef<HTMLDivElement>(null);
   const doc = useMemo(buildDoc, []);
   useEffect(() => {
-    const key = "djtr_outer_ui_layout_v1";
+    const key = "djtr_outer_ui_layout_v2";
     let layout: Record<string, { x: number; y: number }> = {};
     try { layout = JSON.parse(localStorage.getItem(key) || "{}"); } catch {}
-    const launcher = document.createElement("button");
-    launcher.textContent = "จัด UI";
-    launcher.type = "button";
-    launcher.style.cssText = "position:fixed;right:10px;top:10px;z-index:2147483000;background:#7f1d1d;color:white;border:1px solid #fbbf24;border-radius:8px;padding:8px 12px;font-weight:700";
-    document.body.appendChild(launcher);
     const bar = document.createElement("div");
-    bar.textContent = "ลากปุ่มหยุดเกม / ตั้งค่า / แผงออนไลน์ได้ · แตะเสร็จเมื่อเรียบร้อย";
-    bar.style.cssText = "display:none;position:fixed;left:50%;bottom:12px;transform:translateX(-50%);z-index:2147483000;background:#111;color:white;border:1px solid #fbbf24;border-radius:8px;padding:10px;font:12px sans-serif";
+    bar.style.cssText = "display:none;position:fixed;left:50%;bottom:12px;transform:translateX(-50%);z-index:2147483647;align-items:center;gap:8px;background:#111e;color:#fff;border:1px solid #fbbf24;border-radius:10px;padding:9px;font:500 12px 'Kanit',sans-serif;box-shadow:0 4px 20px #0009";
+    const label = document.createElement("span");
+    label.textContent = "ลากย้ายแผงและปุ่มรอบเกมได้ · เสร็จแล้วกดบันทึก";
     const done = document.createElement("button");
-    done.textContent = "เสร็จ";
-    done.style.cssText = "margin-left:10px;background:#7f1d1d;padding:5px 9px;border-radius:6px";
-    bar.appendChild(done);
+    done.textContent = "บันทึก";
+    done.style.cssText = "background:#7f1d1d;color:white;border:0;border-radius:7px;padding:7px 10px;font:600 12px 'Kanit',sans-serif";
+    bar.append(label, done);
     document.body.appendChild(bar);
-    let editing = false, drag: { el: HTMLElement; sx: number; sy: number; x: number; y: number; id: string } | null = null;
-    const nodes = () => Array.from(document.querySelectorAll<HTMLElement>(".mp-pause,.mp-settings-trigger,.mp-actions,.mp-panel"));
+    let editing = false;
+    let drag: { el: HTMLElement; sx: number; sy: number; x: number; y: number; id: string } | null = null;
+    const nodes = () => Array.from(document.querySelectorAll<HTMLElement>(".mp-pause,.mp-actions,.mp-panel,.mp-orient-hint,.lb-top,.lb-left,.lb-right,.lb-pickin,.lb-cd"));
     const save = () => { try { localStorage.setItem(key, JSON.stringify(layout)); } catch {} };
     const apply = () => nodes().forEach((el, i) => {
-      const id = el.classList[0] + "-" + i, p = layout[id];
-      el.dataset.djtrOuterId = id;
+      const id = el.dataset.djtrParentId || (el.dataset.djtrParentId = "outer-" + i + "-" + el.className.toString().split(" ")[0]);
+      const p = layout[id];
       if (p) {
         el.style.setProperty("position", "fixed", "important");
         el.style.setProperty("left", p.x + "%", "important");
@@ -320,26 +317,31 @@ export default function App() {
         el.style.setProperty("right", "auto", "important");
         el.style.setProperty("bottom", "auto", "important");
       }
+      el.classList.toggle("djtr-parent-editable", editing);
       el.style.outline = editing ? "2px dashed #fbbf24" : "";
-      el.style.touchAction = editing ? "none" : "";
+      if (editing) el.style.touchAction = "none";
+      else el.style.removeProperty("touch-action");
     });
-    const finish = () => { editing = false; drag = null; bar.style.display = "none"; launcher.style.display = "block"; apply(); save(); };
-    launcher.onclick = () => { editing = true; launcher.style.display = "none"; bar.style.display = "block"; apply(); };
+    const open = () => { editing = true; bar.style.display = "flex"; apply(); };
+    const finish = () => { editing = false; drag = null; bar.style.display = "none"; apply(); save(); };
     done.onclick = finish;
+    window.addEventListener("djtr-open-layout-editor", open);
     document.addEventListener("pointerdown", ev => {
       if (!editing || bar.contains(ev.target as Node)) return;
-      const el = (ev.target as HTMLElement).closest<HTMLElement>(".mp-pause,.mp-settings-trigger,.mp-actions,.mp-panel");
+      const el = (ev.target as HTMLElement).closest<HTMLElement>(".djtr-parent-editable");
       if (!el) return;
       ev.preventDefault(); ev.stopPropagation();
-      const r = el.getBoundingClientRect(), id = el.dataset.djtrOuterId || el.classList[0];
+      const r = el.getBoundingClientRect();
+      const id = el.dataset.djtrParentId || "outer";
       const p = layout[id] || { x: (r.left + r.width / 2) / innerWidth * 100, y: (r.top + r.height / 2) / innerHeight * 100 };
-      layout[id] = p; drag = { el, sx: ev.clientX, sy: ev.clientY, x: p.x, y: p.y, id };
+      layout[id] = p;
+      drag = { el, sx: ev.clientX, sy: ev.clientY, x: p.x, y: p.y, id };
     }, true);
     document.addEventListener("pointermove", ev => {
       if (!drag) return;
       const p = layout[drag.id];
-      p.x = Math.max(1, Math.min(99, drag.x + (ev.clientX - drag.sx) / innerWidth * 100));
-      p.y = Math.max(1, Math.min(99, drag.y + (ev.clientY - drag.sy) / innerHeight * 100));
+      p.x = Math.max(2, Math.min(98, drag.x + (ev.clientX - drag.sx) / innerWidth * 100));
+      p.y = Math.max(3, Math.min(97, drag.y + (ev.clientY - drag.sy) / innerHeight * 100));
       drag.el.style.setProperty("position", "fixed", "important");
       drag.el.style.setProperty("left", p.x + "%", "important");
       drag.el.style.setProperty("top", p.y + "%", "important");
@@ -350,9 +352,8 @@ export default function App() {
     const observer = new MutationObserver(apply);
     observer.observe(document.body, { childList: true, subtree: true });
     apply();
-    return () => { observer.disconnect(); launcher.remove(); bar.remove(); };
+    return () => { observer.disconnect(); bar.remove(); window.removeEventListener("djtr-open-layout-editor", open); };
   }, []);
-
 
   const [name, setName] = useState(() => readStored("djtr_mp_name", ""));
   const [codeInput, setCodeInput] = useState("");
@@ -371,7 +372,6 @@ export default function App() {
   const [countdown, setCountdown] = useState(0);
   const [selfId, setSelfId] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [orientationHint, setOrientationHint] = useState("");
   const [profile, setProfile] = useState(() => readProfile());
@@ -1155,6 +1155,8 @@ export default function App() {
           cancelable: true,
         })
       );
+      frame.current?.contentWindow?.postMessage({ t: "djtr-open-hud-editor" }, "*");
+      window.dispatchEvent(new Event("djtr-open-layout-editor"));
     } catch (e) {
       setOrientationHint("เปิดเมนูพักไม่ได้ในเบราว์เซอร์นี้");
     }
@@ -1231,26 +1233,9 @@ export default function App() {
           border-radius:50%;background:rgba(12,8,8,.88);color:#fff;font:700 19px/1 'Kanit',sans-serif;
           box-shadow:0 2px 12px rgba(0,0,0,.55);pointer-events:auto;touch-action:manipulation}
         .mp-pause:active{transform:scale(.94);background:rgba(120,20,20,.95)}
-        .mp-settings-trigger{display:none;position:fixed;left:calc(58px + env(safe-area-inset-left));top:calc(8px + env(safe-area-inset-top));
-          z-index:2147483647;min-width:76px;height:42px;padding:0 10px;border:1px solid rgba(255,220,220,.45);border-radius:50%;
-          background:rgba(12,8,8,.9);color:#fff;font:700 20px/1 'Kanit',sans-serif;box-shadow:0 2px 12px rgba(0,0,0,.55);
-          pointer-events:auto;touch-action:manipulation}
-        .mp-settings-trigger:active{transform:scale(.94);background:rgba(120,20,20,.95)}
-        .mp-settings-backdrop{position:fixed;inset:0;z-index:2147483003;display:flex;align-items:center;justify-content:center;
-          padding:18px;background:rgba(0,0,0,.68);pointer-events:auto;font-family:'Kanit',sans-serif}
-        .mp-settings-card{width:min(340px,calc(100vw - 32px));padding:16px;background:rgba(12,8,8,.97);
-          border:1px solid rgba(226,59,59,.55);border-radius:9px;box-shadow:0 12px 40px rgba(0,0,0,.8);color:#f3eaea}
-        .mp-settings-title{font:700 17px/1.3 'Kanit',sans-serif;color:#ffe1e1;margin-bottom:5px}
-        .mp-settings-sub{font:400 12px/1.5 'Kanit',sans-serif;color:#b9a9a9;margin-bottom:12px}
-        .mp-settings-action{display:block;width:100%;margin-top:8px;padding:10px 12px;border:1px solid rgba(226,59,59,.4);
-          border-radius:5px;background:rgba(255,255,255,.06);color:#f4eaea;text-align:left;font:500 14px/1.35 'Kanit',sans-serif;
-          touch-action:manipulation}
-        .mp-settings-action:active{background:rgba(120,20,20,.55)}
-        .mp-settings-close{display:block;width:100%;margin-top:12px;padding:9px;border:1px solid rgba(255,255,255,.2);
-          border-radius:5px;background:rgba(255,255,255,.1);color:#fff;font:600 13px 'Kanit',sans-serif}
-        @media (max-width:860px){.mp-pause{display:block}.mp-settings-trigger{display:block}}
-        /* Android landscape can report a CSS viewport wider than 860px. Use touch capability too. */
-        @media (pointer:coarse){.mp-pause{display:flex!important;align-items:center;justify-content:center}.mp-settings-trigger{display:flex!important;align-items:center;justify-content:center;border-radius:8px!important;font-size:13px!important}}
+        .djtr-parent-editable{outline-offset:3px!important;cursor:move!important}
+        @media (max-width:860px){.mp-pause{display:flex;align-items:center;justify-content:center}}
+        @media (pointer:coarse){.mp-pause{display:flex!important;align-items:center;justify-content:center}}
         .mp-actions{display:flex;justify-content:flex-end;align-items:center;gap:6px;flex-wrap:wrap}
         .mp-btn.mp-orient{border-color:rgba(120,190,255,.55);color:#d9edff;background:rgba(5,13,22,.9)}
         .mp-btn.mp-orient:hover{background:rgba(18,52,78,.95);color:#fff}
@@ -1700,32 +1685,9 @@ export default function App() {
         </div>
       )}
 
-      <>
-        <button className="mp-pause" type="button" aria-label="หยุดเกม" title="หยุดเกม" onClick={pauseGame}>
-          ⏸
-        </button>
-        <button className="mp-settings-trigger" type="button" aria-label="ตั้งค่า" title="ตั้งค่า" onClick={() => setSettingsOpen(true)}>
-          ⚙ ตั้งค่า
-        </button>
-        {settingsOpen && (
-          <div className="mp-settings-backdrop" onClick={() => setSettingsOpen(false)}>
-            <div className="mp-settings-card" onClick={(e) => e.stopPropagation()}>
-              <div className="mp-settings-title">⚙ ตั้งค่าระหว่างเล่น</div>
-              <div className="mp-settings-sub">เมนูด่วนสำหรับมือถือ · ปุ่มควบคุมเกมหลักยังอยู่ตำแหน่งเดิม</div>
-              <button className="mp-settings-action" onClick={() => { setSettingsOpen(false); pauseGame(); }}>
-                ⏸ เปิดเมนูพักเกม
-              </button>
-              <button className="mp-settings-action" onClick={() => { setSettingsOpen(false); rotateScreen(); }}>
-                ↻ หมุนจอ / เต็มจอ
-              </button>
-              <button className="mp-settings-action" onClick={() => { setSettingsOpen(false); setPanelOpen(true); }}>
-                🌐 ตั้งค่าเล่นออนไลน์ / ห้อง
-              </button>
-              <button className="mp-settings-close" onClick={() => setSettingsOpen(false)}>ปิดเมนู</button>
-            </div>
-          </div>
-        )}
-      </>
+      <button className="mp-pause" type="button" aria-label="หยุดเกม" title="หยุดเกม" onClick={pauseGame}>
+        ⏸
+      </button>
 
       {/* ------------------------------------------- in-game / join controls */}
       <div className="mp-ui" ref={uiRef} style={{ display: showLobby ? "none" : "block" }}>
