@@ -87,6 +87,7 @@
   var lastPosApply = 0;
   var pauseBtn = null; /* our row inside the game's pause menu */
   var lastPauseDress = 0;
+  var layoutEditor = null; /* the game's EDIT BUTTON LAYOUT overlay, while open */
   var lastAbilCd = -1;
   var lastFirePost = 0;
   var foreignGlows = new Map(); /* key -> flickering fire glow mesh */
@@ -1248,12 +1249,33 @@
   function moveable(t) {
     if (!t || t === document.body || t === document.documentElement) return false;
     if (t.tagName === "CANVAS" || t.tagName === "HTML" || t.tagName === "BODY") return false;
-    if (t.closest && t.closest(".mp-set, .mp-gear")) return false;
-    return true;
+    if (t.closest && t.closest(".mp-set")) return false;
+    /* inside the game's layout editor the game drags its own amber buttons */
+    if (layoutEditor && (t === layoutEditor || (layoutEditor.contains && layoutEditor.contains(t)))) return false;
+    return true; /* yes, even the gear that opens settings */
+  }
+
+  function scanLayoutEditor() {
+    var found = null;
+    try {
+      var divs = document.querySelectorAll ? document.querySelectorAll("div") : [];
+      for (var i = 0; i < divs.length; i++) {
+        var cn = String(divs[i].className || "");
+        var tx = String(divs[i].textContent || "");
+        if (
+          cn.indexOf("z-[60]") !== -1 &&
+          (tx.indexOf("EDIT BUTTON LAYOUT") !== -1 || tx.indexOf("แก้ไขตำแหน่งปุ่ม") !== -1)
+        ) {
+          found = divs[i];
+          break;
+        }
+      }
+    } catch (e) {}
+    layoutEditor = found;
   }
 
   function onMoveDown(ev) {
-    if (!cfg.move) return;
+    if (!cfg.move && !layoutEditor) return;
     if (!moveable(ev.target)) return;
     try {
       ev.preventDefault();
@@ -1299,7 +1321,7 @@
   }
 
   function onMoveClick(ev) {
-    if (!cfg.move && performance.now() > moveSwallow) return;
+    if (!cfg.move && !layoutEditor && performance.now() > moveSwallow) return;
     if (performance.now() > moveSwallow && ev.target && ev.target.closest && ev.target.closest(".mp-set, .mp-gear")) return;
     try {
       ev.preventDefault();
@@ -2373,6 +2395,7 @@
       if (nowMs - lastPauseDress > 250) {
         lastPauseDress = nowMs;
         dressPauseMenu();
+        scanLayoutEditor();
       }
       if (enabled) {
         if (!cam || !scene || !CS) refreshHooks();
