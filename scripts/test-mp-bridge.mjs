@@ -1351,7 +1351,66 @@ ok("clicks are swallowed while rearranging", swallowed === 1);
 const resetRow = setPanel.children.find((c) => /รีเซ็ตตำแหน่ง/.test(c.textContent || ""));
 resetRow.click();
 ok("reset puts everything back", dragMe.style.transform === "" && /"pos":\{\}/.test(sandbox.localStorage.getItem("djtr_cfg_v1")));
+
+/* even the gear that opens settings must be draggable */
+const gd = { target: gear, clientX: 200, clientY: 200, preventDefault() {}, stopPropagation() {} };
+docListeners.pointerdown.filter((l) => l.cap).forEach((l) => l.fn(gd));
+const gm = { target: gear, clientX: 230, clientY: 240, preventDefault() {}, stopPropagation() {} };
+docListeners.pointermove.filter((l) => l.cap).forEach((l) => l.fn(gm));
+docListeners.pointerup.filter((l) => l.cap).forEach((l) => l.fn(gm));
+ok(
+  "even the settings gear itself can be dragged somewhere else",
+  /translate\(30px,\s*40px\)/.test(gear.style.transform),
+  gear.style.transform
+);
+resetRow.click();
 moveRow.click();
+
+/* the game's own EDIT BUTTON LAYOUT screen turns everything movable */
+const editor = element("div");
+editor.className = "fixed inset-0 z-[60] bg-black/80";
+editor.textContent = "EDIT BUTTON LAYOUT Drag buttons to move";
+const amber = element("div");
+amber.className = "absolute rounded-full border-2 border-amber-400/70";
+amber.textContent = "Q";
+editor.appendChild(amber);
+allElements.push(editor);
+documentMock.body.appendChild(editor);
+nowMs += 300;
+gameFrame();
+const freeBtn = element("button");
+freeBtn.className = "some-hud-button";
+documentMock.body.appendChild(freeBtn);
+const ed = { target: freeBtn, clientX: 10, clientY: 10, preventDefault() {}, stopPropagation() {} };
+docListeners.pointerdown.filter((l) => l.cap).forEach((l) => l.fn(ed));
+const em = { target: freeBtn, clientX: 60, clientY: 70, preventDefault() {}, stopPropagation() {} };
+docListeners.pointermove.filter((l) => l.cap).forEach((l) => l.fn(em));
+docListeners.pointerup.filter((l) => l.cap).forEach((l) => l.fn(em));
+ok(
+  "with the game's layout editor open, every other button is draggable too",
+  /translate\(50px,\s*60px\)/.test(freeBtn.style.transform),
+  freeBtn.style.transform
+);
+const ad = { target: amber, clientX: 10, clientY: 10, preventDefault() {}, stopPropagation() {} };
+docListeners.pointerdown.filter((l) => l.cap).forEach((l) => l.fn(ad));
+const am = { target: amber, clientX: 90, clientY: 90, preventDefault() {}, stopPropagation() {} };
+docListeners.pointermove.filter((l) => l.cap).forEach((l) => l.fn(am));
+docListeners.pointerup.filter((l) => l.cap).forEach((l) => l.fn(am));
+ok("…while the game keeps owning its own amber buttons", !amber.style.transform);
+editor.parentNode.removeChild(editor);
+allElements.splice(allElements.indexOf(editor), 1);
+nowMs += 300;
+gameFrame();
+const ed2 = { target: freeBtn, clientX: 0, clientY: 0, preventDefault() {}, stopPropagation() {} };
+docListeners.pointerdown.filter((l) => l.cap).forEach((l) => l.fn(ed2));
+const em2 = { target: freeBtn, clientX: 40, clientY: 40, preventDefault() {}, stopPropagation() {} };
+docListeners.pointermove.filter((l) => l.cap).forEach((l) => l.fn(em2));
+docListeners.pointerup.filter((l) => l.cap).forEach((l) => l.fn(em2));
+ok(
+  "closing the editor ends the free-move session",
+  /translate\(50px,\s*60px\)/.test(freeBtn.style.transform),
+  freeBtn.style.transform
+);
 
 const slotRow = setPanel.children.find((c) => /ป้ายราคาป้อม/.test(c.textContent || ""));
 slotRow.click();
