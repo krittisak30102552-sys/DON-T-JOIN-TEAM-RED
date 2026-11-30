@@ -137,6 +137,11 @@
       if (ev.source !== window.parent || !ev.data || ev.data.t !== "djtr-open-hud-editor") return;
       if (active) close(); else open();
     });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.code !== "Escape" || ev.repeat || isTyping(ev.target)) return;
+      window.parent.postMessage({ t: "djtr-parent-layout-toggle" }, "*");
+      if (active) close(); else open();
+    }, true);
     document.addEventListener("pointerdown", function (ev) {
       if (!active || bar.contains(ev.target)) return;
       var el = ev.target.closest(".djtr-editable");
