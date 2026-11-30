@@ -1155,8 +1155,6 @@ export default function App() {
           cancelable: true,
         })
       );
-      frame.current?.contentWindow?.postMessage({ t: "djtr-open-hud-editor" }, "*");
-      window.dispatchEvent(new Event("djtr-open-layout-editor"));
     } catch (e) {
       setOrientationHint("เปิดเมนูพักไม่ได้ในเบราว์เซอร์นี้");
     }
