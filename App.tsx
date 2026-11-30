@@ -325,7 +325,10 @@ export default function App() {
     const finish = () => { editing = false; drag = null; bar.style.display = "none"; apply(); save(); };
     const open = () => { if (editing) finish(); else { editing = true; bar.style.display = "flex"; apply(); } };
     done.onclick = finish;
-    window.addEventListener("djtr-open-layout-editor", open);
+    const onEditorMessage = (ev: MessageEvent) => {
+      if (ev.source === frame.current?.contentWindow && ev.data && ev.data.t === "djtr-parent-layout-toggle") open();
+    };
+    window.addEventListener("message", onEditorMessage);
     document.addEventListener("pointerdown", ev => {
       if (!editing || bar.contains(ev.target as Node)) return;
       const el = (ev.target as HTMLElement).closest<HTMLElement>(".djtr-parent-editable");
@@ -352,7 +355,7 @@ export default function App() {
     const observer = new MutationObserver(apply);
     observer.observe(document.body, { childList: true, subtree: true });
     apply();
-    return () => { observer.disconnect(); bar.remove(); window.removeEventListener("djtr-open-layout-editor", open); };
+    return () => { observer.disconnect(); bar.remove(); window.removeEventListener("message", onEditorMessage); };
   }, []);
 
   const [name, setName] = useState(() => readStored("djtr_mp_name", ""));
