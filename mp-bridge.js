@@ -85,6 +85,8 @@
   var moveDrag = null;
   var moveSwallow = 0;
   var lastPosApply = 0;
+  var pauseBtn = null; /* our row inside the game's pause menu */
+  var lastPauseDress = 0;
   var lastAbilCd = -1;
   var lastFirePost = 0;
   var foreignGlows = new Map(); /* key -> flickering fire glow mesh */
@@ -1033,7 +1035,16 @@
     gearEl.setAttribute("data-i18n-skip", "");
     gearEl.textContent = "⚙";
     gearEl.addEventListener("click", function () {
-      if (setPanel) setPanel.style.display = setPanel.style.display === "none" ? "block" : "none";
+      if (setPanel && setPanel.style.display === "block") {
+        setPanel.style.display = "none";
+        return;
+      }
+      /* in a run, settings means THE GAME'S pause menu — the old familiar one */
+      if (enabled && screen === "playing") {
+        openGamePause();
+        return;
+      }
+      if (setPanel) setPanel.style.display = "block";
     });
     overlay.appendChild(gearEl);
     setPanel = document.createElement("div");
@@ -1117,6 +1128,56 @@
     document.addEventListener("pointermove", onMoveMove, true);
     document.addEventListener("pointerup", onMoveUp, true);
     document.addEventListener("click", onMoveClick, true);
+  }
+
+  function openGamePause() {
+    try {
+      if (typeof KeyboardEvent !== "undefined") {
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true })
+        );
+      }
+    } catch (e) {}
+  }
+
+  /* slip our room-settings row into the game's own pause menu, so the old
+   * menu stays the front door and the room extras live one tap deeper */
+  function dressPauseMenu() {
+    if (pauseBtn && pauseBtn.parentNode) return;
+    pauseBtn = null;
+    var menu = null;
+    try {
+      var divs = document.querySelectorAll ? document.querySelectorAll("div") : [];
+      for (var i = 0; i < divs.length; i++) {
+        var cn = String(divs[i].className || "");
+        var tx = String(divs[i].textContent || "");
+        if (cn.indexOf("max-w-xl") !== -1 && (tx.indexOf("PAUSED") !== -1 || tx.indexOf("หยุดเกมชั่วคราว") !== -1)) {
+          menu = divs[i];
+          break;
+        }
+      }
+    } catch (e) {
+      return;
+    }
+    if (!menu) return;
+    var col = null;
+    for (var c = 0; c < menu.children.length; c++) {
+      if (String(menu.children[c].className || "").indexOf("flex-col") !== -1) {
+        col = menu.children[c];
+        break;
+      }
+    }
+    if (!col) return;
+    var proto = col.children.length ? col.children[0] : null;
+    var btn = document.createElement("button");
+    btn.className = proto && proto.className ? proto.className : "mp-setrow";
+    btn.setAttribute("data-i18n-skip", "");
+    btn.textContent = "🛠 ตั้งค่าห้องออนไลน์";
+    btn.addEventListener("click", function () {
+      if (setPanel) setPanel.style.display = "block";
+    });
+    col.appendChild(btn);
+    pauseBtn = btn;
   }
 
   function applyBig() {
@@ -2309,6 +2370,10 @@
       /* the gear + mover belong to EVERY screen, room or not */
       if (!gearEl && document.body) ensureSettings();
       applySavedPositions(nowMs);
+      if (nowMs - lastPauseDress > 250) {
+        lastPauseDress = nowMs;
+        dressPauseMenu();
+      }
       if (enabled) {
         if (!cam || !scene || !CS) refreshHooks();
         if (CS && cam && scene) {
